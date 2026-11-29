@@ -929,6 +929,106 @@ public class GenerativeUiService {
                 Map.of("slot", slot, "messages", List.of(create, data, layout))));
     }
 
+    // ---------- Hai ngôn ngữ cho trang AI (đổi ngôn ngữ tức thì ở FE) ----------
+
+    /** Danh sách có thể nạp lại theo ngôn ngữ khác (PageDataTool.relocalize hỗ trợ). */
+    private static final Set<String> RELOCALIZABLE = Set.of("/categories", "/home/combos", "/home/banners",
+            "/home/promotions");
+
+    /**
+     * Sau khi gửi trang, gửi thêm CUSTOM {@code a2ui_locales}: câu chữ của trang ở cả hai ngôn ngữ và data model
+     * (tên sản phẩm, danh mục…) ở ngôn ngữ còn lại. FE lưu cùng trang trong session và đổi ngôn ngữ ngay khi khách
+     * bấm, như i18n, không gọi lại BE. Gửi sau surface nên không làm trang hiện chậm; lỗi thì bỏ qua (FE vẫn có
+     * đường dự phòng là gửi stablePage để BE dịch).
+     */
+    private void sendLocales(EventSink sink, String surfaceId, JsonNode layout, Map<String, Object> dataModel,
+            String locale, String query) {
+        try {
+            String other = "en".equals(locale) ? "vi" : "en";
+            Map<String, String> texts = new LinkedHashMap<>();
+            for (JsonNode component : layout.path("updateComponents").path("components")) {
+                for (var field : component.properties()) {
+                    if (TEXT_KEYS.contains(field.getKey()) && field.getValue().isString())
+                        texts.put(component.path("id").asString() + "." + field.getKey(), field.getValue().asString());
+                }
+            }
+            Map<String, String> otherTexts = new LinkedHashMap<>(texts);
+            if (!texts.isEmpty()) {
+                Map<String, Object> input = new LinkedHashMap<>();
+                input.put("targetLocale", other);
+                input.put("texts", texts);
+                input.put("mustRewrite", Map.of());
+                input.put("products", productNames(dataModel));
+                ModelReply reply = callModel(library.localizePrompt(), json(input), 1800, 0F, "LOCALIZE");
+                JsonNode out = parseJson(reply.text());
+                int accepted = 0;
+                for (Map.Entry<String, String> entry : texts.entrySet()) {
+                    if (out == null || !out.path(entry.getKey()).isString()) continue;
+                    String value = out.path(entry.getKey()).asString().trim();
+                    if (value.isEmpty() || !numbers(entry.getValue()).containsAll(numbers(value))
+                            || !validator.textProblems(value).isEmpty()) continue;
+                    otherTexts.put(entry.getKey(), value);
+                    accepted++;
+                }
+                record(reply, accepted == texts.size() ? "SUCCEEDED" : "FAILED",
+                        accepted == texts.size() ? null : "LOCALIZE_PARTIAL");
+            }
+            Map<String, Object> otherLocale = new LinkedHashMap<>();
+            otherLocale.put("texts", otherTexts);
+            Map<String, Object> otherModel = otherDataModel(dataModel, other, query);
+            if (otherModel != null) otherLocale.put("dataModel", otherModel);
+            sink.send(event("CUSTOM", "name", "a2ui_locales", "value", Map.of("surfaceId", surfaceId,
+                    "locales", Map.of(locale, Map.of("texts", texts), other, otherLocale))));
+        } catch (IOException | RuntimeException exception) {
+            log.warn("Page translations unavailable: {}", exception.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * Data model ở ngôn ngữ khác: nạp lại đúng các phần tử đang hiển thị (cùng thứ tự). Thiếu phần tử nào (vừa ngừng
+     * bán) thì trả null để FE giữ data model cũ thay vì lệch chỉ số /list/N.
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> otherDataModel(Map<String, Object> dataModel, String locale, String query) {
+        Map<String, List<String>> selected = new LinkedHashMap<>();
+        Set<String> paths = new java.util.HashSet<>(A2uiValidator.PRODUCT_LISTS);
+        paths.addAll(RELOCALIZABLE);
+        for (String path : paths) {
+            Object value = dataModel;
+            for (String segment : path.substring(1).split("/")) {
+                value = value instanceof Map<?, ?> map ? map.get(segment) : null;
+            }
+            if (!(value instanceof List<?> rows) || rows.isEmpty()) continue;
+            List<String> ids = new ArrayList<>();
+            for (Object row : rows) {
+                if (!(row instanceof Map<?, ?> map)) continue;
+                Object id = map.get("productId") != null ? map.get("productId") : map.get("id") != null ? map.get("id")
+                        : map.get("code");
+                if (id != null) ids.add(String.valueOf(id));
+            }
+            if (ids.size() == rows.size()) selected.put(path, ids);
+        }
+        if (selected.isEmpty()) return null;
+        PageDataTool.Relocalized fresh = pageData.relocalize(selected, locale, query == null ? "" : query);
+        for (Map.Entry<String, List<String>> entry : selected.entrySet()) {
+            List<Integer> kept = fresh.kept().get(entry.getKey());
+            if (kept == null || kept.size() != entry.getValue().size()) return null;
+        }
+        Map<String, Object> merged = new LinkedHashMap<>(dataModel);
+        fresh.data().dataModel().forEach((key, value) -> {
+            if ("query".equals(key) || "resultCount".equals(key)) return;
+            if ("products".equals(key) && !selected.containsKey("/products")) return;
+            if ("home".equals(key) && merged.get("home") instanceof Map<?, ?> home && value instanceof Map<?, ?> fresher) {
+                Map<String, Object> combined = new LinkedHashMap<>((Map<String, Object>) home);
+                combined.putAll((Map<String, Object>) fresher);
+                merged.put("home", combined);
+            } else {
+                merged.put(key, value);
+            }
+        });
+        return merged;
+    }
+
     // ---------- Chế độ Page: AI ghép cả trang ----------
 
     /** Trường chữ do model viết trong component (cấp trên cùng). */
@@ -1032,7 +1132,9 @@ public class GenerativeUiService {
                     errors.subList(0, Math.min(errors.size(), 5)));
             return false;
         }
-        sendSurface(sink, newSurfaceId("page"), data.dataModel(), layout);
+        String restoredId = newSurfaceId("page");
+        sendSurface(sink, restoredId, data.dataModel(), layout);
+        sendLocales(sink, restoredId, layout, data.dataModel(), locale, latest);
         return true;
     }
 
@@ -1130,6 +1232,7 @@ public class GenerativeUiService {
         JsonNode components = generatePageComponents(intent, latest, data, preference, profilePrompt,
                 customerId != null, surfaceId, diagnostics);
         sendSurface(sink, surfaceId, data.dataModel(), components);
+        sendLocales(sink, surfaceId, components, data.dataModel(), locale, data.query());
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("locale", locale);
         snapshot.put("view", preference.get("view"));
@@ -1243,17 +1346,18 @@ public class GenerativeUiService {
         if (Boolean.TRUE.equals(data.summary().get("focused"))) {
             return focusedFallback(data, latest, surfaceId);
         }
+        boolean en = "en".equals(data.summary().get("locale"));
         List<Map<String, Object>> components = new ArrayList<>();
         List<String> sections = new ArrayList<>(List.of("header"));
-        components.add(Map.of("id", "header", "component", "PageHeader", "title",
-                data.query() == null ? "Gợi ý mua sắm" : "Kết quả cho “" + data.query() + "”"));
+        components.add(Map.of("id", "header", "component", "PageHeader", "title", data.query() == null
+                ? (en ? "Shopping picks" : "Gợi ý mua sắm")
+                : (en ? "Results for “" : "Kết quả cho “") + data.query() + "”"));
         Map<String, Integer> lists = data.lists();
         // Trang dự phòng vẫn có khối trưng bày từ thói quen (dành cho bạn / vừa xem) để không chỉ là một lưới.
         String showcase = lists.getOrDefault("/forYou", 0) > 0 ? "/forYou"
                 : lists.getOrDefault("/recentlyViewed", 0) > 0 ? "/recentlyViewed" : null;
         if (showcase != null && data.query() == null) {
             sections.add("showcase");
-            boolean en = "en".equals(data.summary().get("locale"));
             components.add(Map.of("id", "showcase", "component", "ProductShowcase", "items", Map.of("path", showcase),
                     "title", "/forYou".equals(showcase) ? (en ? "You may also like" : "Có thể bạn sẽ thích")
                             : (en ? "Continue where you left off" : "Xem tiếp sản phẩm bạn quan tâm"),
@@ -1261,26 +1365,28 @@ public class GenerativeUiService {
         }
         if (lists.getOrDefault("/products", 0) > 0) {
             sections.add("main");
-            components.add(Map.of("id", "main", "component", "Section", "title", "Sản phẩm phù hợp", "variant",
+            components.add(Map.of("id", "main", "component", "Section", "title", en ? "Matching products" : "Sản phẩm phù hợp", "variant",
                     "highlight", "child", "main-grid"));
             components.add(Map.of("id", "main-grid", "component", "ProductGrid", "items",
                     Map.of("path", "/products"), "columns", 3));
         } else if (data.query() != null) {
             sections.add("empty");
             components.add(Map.of("id", "empty", "component", "Notice", "tone", "empty", "text",
-                    "Chưa có sản phẩm khớp yêu cầu. Bạn xem thử các nhóm hàng bên dưới."));
+                    en ? "Nothing matches yet. Have a look at the categories below."
+                            : "Chưa có sản phẩm khớp yêu cầu. Bạn xem thử các nhóm hàng bên dưới."));
         }
         String side = lists.getOrDefault("/favorites", 0) > 0 ? "/favorites"
                 : lists.getOrDefault("/home/bestSelling", 0) > 0 ? "/home/bestSelling" : null;
         if (side != null) {
             sections.add("side");
             components.add(Map.of("id", "side", "component", "Section", "title",
-                    "/favorites".equals(side) ? "Sản phẩm bạn đã lưu" : "Bán chạy", "child", "side-row"));
+                    "/favorites".equals(side) ? (en ? "Saved for later" : "Sản phẩm bạn đã lưu")
+                            : (en ? "Best sellers" : "Bán chạy"), "child", "side-row"));
             components.add(Map.of("id", "side-row", "component", "ProductCarousel", "items", Map.of("path", side)));
         }
         if (lists.getOrDefault("/categories", 0) > 0) {
             sections.add("cats");
-            components.add(Map.of("id", "cats", "component", "Section", "title", "Nhóm hàng", "variant", "card",
+            components.add(Map.of("id", "cats", "component", "Section", "title", en ? "Categories" : "Nhóm hàng", "variant", "card",
                     "child", "cat-grid"));
             components.add(Map.of("id", "cat-grid", "component", "CategoryGrid", "items",
                     Map.of("path", "/categories")));
