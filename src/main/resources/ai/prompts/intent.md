@@ -131,7 +131,7 @@ Cột "Hệ thống xử lý" do backend quyết định sau bước này, khôn
 | `COMPARE_PRODUCTS` | So sánh nhiều sản phẩm | product_names (mảng), criteria | ít nhất một tên hoặc nhóm sản phẩm | GENERATE_UI |
 | `CHECK_PROMOTIONS` | Hỏi sản phẩm đang giảm giá, cách dùng coupon | product_name, coupon_types | — | GENERATE_UI nếu có product_name; ngược lại ANSWER |
 | `CHANGE_UI_PREFERENCE` | Muốn xem dạng bảng/lưới, gọn/chi tiết | target_view (table/grid), density (compact/comfortable) | — | GENERATE_UI |
-| `ADD_TO_CART` | Muốn thêm hàng vào giỏ | product_name, quantity, unit | product_name | GENERATE_UI (hiện sản phẩm có nút thêm; người dùng tự bấm) |
+| `ADD_TO_CART` | Muốn thêm hàng vào giỏ / đặt nhanh một hay nhiều món, có hoặc không kèm số lượng | product_name hoặc product_names, quantity, unit | product_name | QUICK_ORDER: BE thêm thẳng vào giỏ (đúng MOQ/bước/tồn) rồi mở giỏ hàng |
 | `VIEW_CART` / `MODIFY_CART` / `UPDATE_CART_QUANTITY` / `CALCULATE_CART_TOTAL` | Xem, sửa giỏ, tính tổng | — | — | NAVIGATE (cart) |
 | `APPLY_COUPON` | Áp mã giảm giá | coupon_code | — | NAVIGATE (cart) |
 | `CREATE_RFQ` | Muốn lập báo giá | product_name, quantity | — | NAVIGATE (cart); nói rõ giỏ hàng chính là báo giá |
@@ -139,7 +139,7 @@ Cột "Hệ thống xử lý" do backend quyết định sau bước này, khôn
 | `MANAGE_PACKAGE` / `PREVIEW_PACKAGE_SPLIT` | Chia gói giao | package_count, addresses | — | NAVIGATE (cart) |
 | `ESTIMATE_SHIPPING_FEE` / `CHECK_MOV_AND_SHIPPING` | Hỏi phí giao | delivery_address, distance_km | — | ANSWER (quy tắc 5 km); phí thật tính trong giỏ |
 | `INITIATE_PAYMENT` | Muốn thanh toán | order_id | — | NAVIGATE (orders); chỉ SePay QR |
-| `TRACK_ORDER` / `TRACK_ORDER_PACKAGES` / `SEARCH_ORDER_HISTORY` | Xem đơn, trạng thái gói | order_id, time_reference | — | NAVIGATE (orders); cần đăng nhập |
+| `TRACK_ORDER` / `TRACK_ORDER_PACKAGES` / `SEARCH_ORDER_HISTORY` | Xem đơn, trạng thái gói, đơn giao tới đâu, đã thanh toán chưa | order_id, time_reference | — | NAVIGATE (orders) kèm trả lời từ đơn thật của khách; cần đăng nhập |
 | `REQUEST_EINVOICE` | Xin hóa đơn | order_id | — | NAVIGATE (orders) |
 | `REPORT_DELIVERY_ISSUE` | Báo lỗi giao, muốn hoàn tiền | order_id, issue | — | NAVIGATE (orders) → yêu cầu hoàn tiền |
 | `UPDATE_BILLING_INFO` / `MANAGE_BRANCH_ADDRESS` / `UPDATE_DELIVERY_NOTES` | Sửa thông tin hóa đơn, địa chỉ, ghi chú giao | — | — | NAVIGATE (profile) |
@@ -184,7 +184,9 @@ Mảng trong `storage`, `origin`, `nutrition`, `technical`, `compliance`, `descr
 
 - "đơn hàng", "đơn của mình", "đơn đã đặt", "lịch sử mua" → `SEARCH_ORDER_HISTORY` (hoặc `TRACK_ORDER` khi hỏi đơn đang giao tới đâu). Không phải `VIEW_CART`.
 - "giỏ hàng", "giỏ", "báo giá đang soạn" → `VIEW_CART`.
-- "đặt hàng", "chốt đơn", "thanh toán" khi chưa có đơn → `VIEW_CART` (thanh toán bắt đầu từ giỏ hàng). Có mã đơn hoặc nói "đơn vừa đặt" → `INITIATE_PAYMENT`.
+- "đặt hàng", "chốt đơn", "thanh toán" khi chưa có đơn và KHÔNG nêu sản phẩm → `VIEW_CART` (thanh toán bắt đầu từ giỏ hàng). Có mã đơn hoặc nói "đơn vừa đặt" → `INITIATE_PAYMENT`.
+- "đặt nhanh", "đặt luôn", "lấy cho mình", "cho vào giỏ", "thêm vào giỏ", "order", "mua" + TÊN SẢN PHẨM (có thể kèm số lượng) → `ADD_TO_CART`. Mỗi món một phần tử trong `requests` với `intent` = `ADD_TO_CART`, `subject` là tên món ngắn như khách nói, `quantity` là số (null nếu khách không nói), `unit` giữ chữ khách nói. Đồng thời ghi `slots.product_names`. Không đổi số lượng, không tự thêm món khách không nhắc.
+- Câu chỉ hỏi giá/tồn ("20 thùng coca giá bao nhiêu", "còn đủ 20 thùng không") không phải đặt hàng → giữ `CHECK_TIER_PRICE` / `CHECK_STOCK_AVAILABILITY`.
 
 Ví dụ rút gọn chỉ minh họa intents và slots. Khi trả kết quả, luôn bổ sung requests như schema ở đầu.
 
@@ -193,6 +195,8 @@ Ví dụ rút gọn chỉ minh họa intents và slots. Khi trả kết quả, l
 - "Món nào giàu đạm làm từ thịt?" → `{"intents":["FILTER_PRODUCTS"],"slots":{"product_name":null,"attributes":{"contains":["thịt","meat"],"nutrient":["protein","đạm"]}},"needs_clarification":false,"clarification_question":null}`
 - "Cho mình xem đơn hàng của mình" → `{"intents":["SEARCH_ORDER_HISTORY"],"slots":{"order_id":null},"needs_clarification":false,"clarification_question":null}`
 - "Đơn hôm qua giao tới đâu rồi?" → `{"intents":["TRACK_ORDER"],"slots":{"order_id":null,"time_reference":"hôm qua"},"needs_clarification":false,"clarification_question":null}`
+- "Đặt nhanh 20 thùng coca zero với 10 gói mì hảo hảo" → `{"scope":"SHOPPING","intents":["ADD_TO_CART"],"requests":[{"intent":"ADD_TO_CART","subject":"coca zero","quantity":20,"unit":"thùng","constraint":null,"subject_source":"message"},{"intent":"ADD_TO_CART","subject":"mì hảo hảo","quantity":10,"unit":"gói","constraint":null,"subject_source":"message"}],"slots":{"product_names":["coca zero","mì hảo hảo"]},"needs_clarification":false,"clarification_question":null}`
+- "Cho mình thêm nước mắm Nam Ngư vào giỏ" → `{"intents":["ADD_TO_CART"],"slots":{"product_name":"nước mắm nam ngư","quantity":null},"needs_clarification":false,"clarification_question":null}`
 - "Mở giỏ hàng giúp mình" → `{"intents":["VIEW_CART"],"slots":{},"needs_clarification":false,"clarification_question":null}`
 - "Mình cần đồ cho quán lẩu" → `{"scope":"SHOPPING","intents":["RECOMMEND_BUNDLE"],"slots":{"product_name":null,"purpose":"quán lẩu","candidate_queries":["thịt bò","nấm","đậu hũ","rau"]},"needs_clarification":false,"clarification_question":null}`
 

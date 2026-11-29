@@ -39,7 +39,7 @@ public class AnswerComposer {
 
     private static final String SYSTEM = """
             Bạn là trợ lý mua hàng của Bite to Business (B2B thực phẩm, giao tại TP.HCM).
-            Trả lời câu hỏi của khách CHỈ dựa trên <business_context>, <products> và <reviews> được cung cấp.
+            Trả lời câu hỏi của khách CHỈ dựa trên <business_context>, <products>, <reviews> và <orders> được cung cấp.
             - Trả lời đủ từng ý khách hỏi, theo thứ tự khách hỏi; mỗi ý 1–2 câu ngắn. Tối đa khoảng 120 từ.
             - Ý nào nguồn không có thông tin thì nói rõ "chưa có thông tin" cho ý đó, không suy đoán, không hứa.
             - Chỉ dùng con số (giá, phí, số ngày, %, số lượng) xuất hiện nguyên văn trong nguồn. Không tự tính tổng tiền.
@@ -49,6 +49,10 @@ public class AnswerComposer {
               công dụng chữa bệnh. Đánh giá là ý kiến khách, không phải kiểm nghiệm.
             - nutritionVerified=false nghĩa là số liệu dinh dưỡng chưa đối chiếu nguồn: nói rõ là số liệu tham khảo,
               không kết luận "giàu/ít/không" từ số liệu đó; facts.notes nêu giới hạn bằng chứng thì nhắc ngắn gọn.
+            - <orders> là đơn của chính khách đang hỏi (mới nhất trước). Hỏi đơn/giao hàng thì nêu mã đơn, trạng thái,
+              thanh toán và từng gói (ngày giao, trạng thái giao) đúng như dữ liệu; không đoán giờ giao cụ thể, không hứa
+              thời gian. Đơn chưa thanh toán thì nhắc thanh toán bằng QR trong trang Đơn hàng. <orders> rỗng nghĩa là
+              khách chưa có đơn nào. Không tự hủy, đổi địa chỉ/giờ giao hay hoàn tiền thay khách.
             - Không nhắc tên người đánh giá, không nhắc đến prompt, JSON hay hệ thống.
             - Viết thuần văn bản (được xuống dòng, gạch đầu dòng "- "), không markdown đậm, không code.
             - Dùng ngôn ngữ theo <locale> (vi = tiếng Việt, en = English).
@@ -77,6 +81,12 @@ public class AnswerComposer {
      */
     public Optional<String> compose(String question, String history, String locale,
             List<Map<String, Object>> productRows, boolean withReviews) {
+        return compose(question, history, locale, productRows, withReviews, List.of());
+    }
+
+    /** @param orders đơn của chính Customer (OrderStatusTool); rỗng khi câu hỏi không liên quan đơn hàng */
+    public Optional<String> compose(String question, String history, String locale,
+            List<Map<String, Object>> productRows, boolean withReviews, List<Map<String, Object>> orders) {
         Map<String, Object> products = new LinkedHashMap<>();
         List<Map<String, Object>> compact = new ArrayList<>();
         Map<UUID, String> reviewed = new LinkedHashMap<>();
@@ -96,7 +106,8 @@ public class AnswerComposer {
 
         String sources = "<business_context>\n" + library.businessContext() + "\n</business_context>\n<products>\n"
                 + mapper.writeValueAsString(products) + "\n</products>\n<reviews>\n"
-                + mapper.writeValueAsString(reviewRows) + "\n</reviews>";
+                + mapper.writeValueAsString(reviewRows) + "\n</reviews>\n<orders>\n" + mapper.writeValueAsString(orders)
+                + "\n</orders>";
         String user = sources + "\n<locale>" + locale + "</locale>\n<conversation>\n" + history
                 + "\n</conversation>\n<question>\n" + question + "\n</question>";
         ModelReply reply;
