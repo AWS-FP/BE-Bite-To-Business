@@ -970,7 +970,10 @@ public class GenerativeUiService {
 
     private static List<String> infoTopics(Intent intent, String latest) {
         List<String> topics = new ArrayList<>();
-        if (intent.intents().contains("CHECK_SHELF_LIFE")) topics.add("technical");
+        if (intent.intents().contains("CHECK_SHELF_LIFE")) {
+            topics.add("storage");
+            topics.add("technical");
+        }
         if (intent.intents().contains("GET_COMPLIANCE_DOCS")) topics.add("compliance");
         if (NutritionCriteria.parse(latest).active()) topics.add("nutrition");
         intent.slots().path("info_topics").forEach(topic -> {

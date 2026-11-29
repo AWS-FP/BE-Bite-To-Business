@@ -2,6 +2,7 @@ package com.se203730.mvc.generateuibe.features.logistics.repository;
 
 import com.se203730.mvc.generateuibe.features.logistics.dto.CreateWarehouseProductRequest;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -90,6 +91,20 @@ public class WarehouseProductRepository {
         return rows.getFirst();
     }
 
+    // A draft may already have warehouse receipts. Never reinterpret recorded quantities.
+    public boolean unitInUse(UUID id) {
+        var p = new MapSqlParameterSource("id", id);
+        var stocks = jdbc.queryForList("select on_hand_quantity,reserved_quantity from public.inventory where product_id=:id for update", p);
+        if (stocks.stream().anyMatch(row -> ((BigDecimal) row.get("on_hand_quantity")).signum() != 0
+                || ((BigDecimal) row.get("reserved_quantity")).signum() != 0)) return true;
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists(select 1 from public.inventory_movements where product_id=:id)
+                or exists(select 1 from public.quote_items where product_id=:id)
+                or exists(select 1 from public.order_items where product_id=:id)
+                or exists(select 1 from public.combo_items where product_id=:id)
+                """, p, Boolean.class));
+    }
+
     private MapSqlParameterSource parameters(UUID id, UUID userId, CreateWarehouseProductRequest r, String imageUrl, String imageId) {
         return new MapSqlParameterSource()
                 .addValue("id", id).addValue("userId", userId).addValue("sku", r.sku().trim())
@@ -159,13 +174,18 @@ public class WarehouseProductRepository {
 
     public void update(UUID id, UUID userId, CreateWarehouseProductRequest r, String imageUrl, String imageId, boolean nutritionChanged, boolean tiersChanged) {
         var p = parameters(id, userId, r, imageUrl, imageId);
-        jdbc.update("""
-                update public.products set category_id=:category,brand_id=:brand,distributor_id=:distributor,
-                  name_vi=:nameVi,name_en=:nameEn,description_vi=:descriptionVi,description_en=:descriptionEn,
-                  note=:note,origin=:origin,package_spec_vi=:specVi,package_spec_en=:specEn,
-                  image_url=coalesce(:imageUrl,image_url),cloudinary_public_id=coalesce(:imageId,cloudinary_public_id),
-                  updated_at=now() where id=:id
-                """, p);
+        try {
+            jdbc.update("""
+                    update public.products set sku=:sku,unit_code=:unit,category_id=:category,brand_id=:brand,distributor_id=:distributor,
+                      name_vi=:nameVi,name_en=:nameEn,description_vi=:descriptionVi,description_en=:descriptionEn,
+                      note=:note,origin=:origin,package_spec_vi=:specVi,package_spec_en=:specEn,
+                      image_url=coalesce(:imageUrl,image_url),cloudinary_public_id=coalesce(:imageId,cloudinary_public_id),
+                      updated_at=now() where id=:id
+                    """, p);
+        } catch (DuplicateKeyException ex) {
+            // The existing unique SKU constraint also protects concurrent edits.
+            throw new BusinessException(ErrorCode.WAREHOUSE_PRODUCT_SKU_EXISTS, ex);
+        }
         jdbc.update("""
                 insert into public.product_details(product_id,net_weight_kg,tare_weight_kg,volume_cm3,length_cm,
                   width_cm,height_cm,technical_content_vi,technical_content_en,kitchen_storage_content_vi,

@@ -127,13 +127,14 @@ public class WarehouseProductService {
         String status = products.lockEditable(id);
         if (!"DRAFT".equals(status)) throw new BusinessException(ErrorCode.WAREHOUSE_PRODUCT_NOT_DRAFT);
         var existing = products.editDetail(id);
-        if (!Objects.equals(request.sku(), existing.get("sku")) || !Objects.equals(request.unit(), existing.get("unit")))
-            throw new BusinessException(ErrorCode.ACCESS_DENIED);
+        if (!Objects.equals(request.unit(), existing.get("unit")) && products.unitInUse(id))
+            throw new BusinessException(ErrorCode.WAREHOUSE_PRODUCT_UNIT_IN_USE);
+        if (request.sku() == null || request.sku().isBlank()) throw new BusinessException(ErrorCode.INVALID_REQUEST);
         validateEdit(request, existing);
         var image = upload(file);
         products.update(id, userId, request, image == null ? null : image.url(), image == null ? null : image.publicId(),
                 !sameNutrition(request, existing), !sameTiers(request, existing.get("tiers")));
-        return new CreatedProduct(id, request.sku(), status);
+        return new CreatedProduct(id, request.sku().trim(), status);
     }
 
     private void validateEdit(CreateWarehouseProductRequest request, Map<String, Object> existing) {
