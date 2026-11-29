@@ -199,6 +199,6 @@ public class DeliveryPackageClaimService {
                 parcel.getDeliveryAddress(), parcel.getRecipientName(), parcel.getRecipientPhone(),
                 parcel.getDeliveryNote(), parcel.getCity(), parcel.getLatitude(), parcel.getLongitude(),
                 claim.getClaimedAt(), parcel.getCancelledAt() != null || order.getStatus() == OrderStatus.CANCELLED,
-                claim.getDeliveredAt());
+                claim.getDeliveredAt(), order.getContactName());
     }
 }
