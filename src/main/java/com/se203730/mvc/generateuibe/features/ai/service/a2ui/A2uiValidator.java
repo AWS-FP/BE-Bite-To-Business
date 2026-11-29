@@ -41,8 +41,8 @@ public class A2uiValidator {
     private static final Pattern LIST_INDEX = Pattern.compile(
             "^(/products|/favorites|/recentlyViewed|/forYou|/reorder"
                     + "|/home/(?:featured|bestSelling|deepDiscount|topRated|flashSale))/(\\d+)$");
-    private static final Set<String> PAGE_ONLY = Set.of("PageHeader", "Section");
-    private static final Set<String> PRODUCT_COMPONENTS = Set.of("ProductGrid", "ProductTable", "ProductCarousel", "ProductList", "NutritionTable", "ProductStats", "ProductPriceChart", "ProductCompareCards");
+    private static final Set<String> PAGE_ONLY = Set.of("PageHeader", "Section", "ProductShowcase", "BentoGrid", "ProductMarquee");
+    private static final Set<String> PRODUCT_COMPONENTS = Set.of("ProductGrid", "ProductTable", "ProductCarousel", "ProductList", "NutritionTable", "ProductStats", "ProductPriceChart", "ProductCompareCards", "ProductShowcase", "BentoGrid", "ProductMarquee");
     private static final int CHAT_MAX_COMPONENTS = 25;
     private static final int CHAT_MAX_DEPTH = 6;
     private static final int PAGE_MAX_SECTIONS = 6;
@@ -158,8 +158,14 @@ public class A2uiValidator {
         int headers = 0;
         int sections = 0;
         int highlights = 0;
+        Map<String, Integer> showpieces = new HashMap<>();
         for (JsonNode component : list) {
             String type = component.path("component").asString("");
+            // Khối trưng bày có chuyển động: mỗi loại tối đa 1 lần để trang không rối mắt.
+            if (("ProductShowcase".equals(type) || "ProductMarquee".equals(type))
+                    && showpieces.merge(type, 1, Integer::sum) == 2) {
+                errors.add("Chỉ được 1 " + type + " mỗi trang");
+            }
             if (!page && PAGE_ONLY.contains(type)) {
                 errors.add(type + " chỉ dùng khi dựng cả trang");
             }
