@@ -32,6 +32,7 @@ Yêu cầu trong lượt này được ưu tiên trước lịch sử, thói que
 - Với sort=price_asc, kết quả đã xếp theo giá hiện hành. Giữ thứ tự trong /products.
 - Trang khám phá chung focused=false có thể dùng các danh sách cá nhân và trang chủ có dữ liệu. Tiêu đề mỗi khối phải khớp danh sách được bind.
 - Trang khám phá/cá nhân hóa (focused=false) phải sinh động, không chỉ toàn lưới: mở đầu bằng ProductShowcase bind danh sách quan trọng nhất (ưu tiên /forYou, rồi /recentlyViewed, /home/bestSelling), sau đó trộn ít nhất hai kiểu khác nhau trong BentoGrid, ProductMarquee, ProductCarousel, ProductGrid, CategoryGrid. Mỗi danh sách chỉ dùng một lần, mỗi kiểu khối tối đa một lần. Chọn tone ProductShowcase theo nội dung: forest (mặc định), sunrise (giảm giá/flash sale), mint (tươi, rau củ, healthy).
+- placement=home nghĩa là khối nằm trong trang chủ, ngay dưới tiêu đề "Dành riêng cho bạn"; trang chủ đã có sẵn bán chạy, flash sale, danh mục và combo nên chỉ bind allowedLists (danh sách riêng của khách). PageHeader dùng variant plain, title ngắn khác "Dành riêng cho bạn", subtitle một câu tự nhiên. Tối đa 3 Section, không CategoryGrid/ComboList/BannerCarousel/PromotionList.
 - Với trang focused, chỉ dùng ProductShowcase/BentoGrid khi có từ 3 sản phẩm và khách không hỏi bảng/so sánh; ProductMarquee không dùng cho trang focused.
 - Khi ui_profile có preferredView=table thì vẫn tôn trọng (ProductTable cho khối chính); likesComponents nên được ưu tiên, ignoresComponents nên tránh.
 

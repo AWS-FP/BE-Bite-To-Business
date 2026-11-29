@@ -155,7 +155,8 @@
     "ProductCompareCards": "Spacious side-by-side product cards with images, actual prices, stock, reviews and optional quantity price tiers; 1 to 4 products.",
     "ProductShowcase": "[page] Khối trưng bày nổi bật đầu trang: nền màu có hình khối trôi nhẹ, 3–5 thẻ sản phẩm xếp quạt 3D và nút xem sản phẩm đầu. items bind một danh sách sản phẩm có dữ liệu (thường /forYou, /recentlyViewed hoặc /products); title ngắn theo mục đích danh sách, subtitle ≤ 1 câu, eyebrow tùy chọn; tone forest|sunrise|mint; maxItems 1–5. Tối đa 1 lần mỗi trang, đặt ngay sau PageHeader hoặc thay phần mở đầu hấp dẫn. Không ghi giá/số liệu vào title.",
     "BentoGrid": "[page] Lưới bento: thẻ đầu to (2×2), các thẻ còn lại nhỏ với màu nền khác nhau, hiện lần lượt có chuyển động. items bind một danh sách sản phẩm; maxItems 3–7 (đẹp nhất 5); showAddToCart. Hợp khối khám phá (gợi ý cho bạn, bán chạy, giảm sâu) thay cho ProductGrid khi muốn trang sinh động.",
-    "ProductMarquee": "[page] Dải sản phẩm tự chạy ngang liên tục, dừng khi rê chuột. items bind một danh sách sản phẩm có ít nhất 3 phần tử; maxItems 3–12; speed slow|normal. Hợp khối phụ ngắn (vừa xem, yêu thích, flash sale); tối đa 1 lần mỗi trang."
+    "ProductMarquee": "[page] Dải sản phẩm tự chạy ngang liên tục, dừng khi rê chuột. items bind một danh sách sản phẩm có ít nhất 3 phần tử; maxItems 3–12; speed slow|normal. Hợp khối phụ ngắn (vừa xem, yêu thích, flash sale); tối đa 1 lần mỗi trang.",
+    "OrderStatusList": "[chỉ BE] Thẻ tình trạng đơn của chính khách: mã đơn, trạng thái, thanh toán, tổng tiền, từng gói giao và link xem chi tiết. items chỉ bind /orders; không dùng khi dữ liệu không có /orders."
   },
   "actions": {
     "view_product": "Mở trang chi tiết sản phẩm. Renderer tự gắn cho thẻ/bảng sản phẩm.",

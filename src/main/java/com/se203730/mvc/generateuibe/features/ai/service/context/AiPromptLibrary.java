@@ -27,6 +27,7 @@ public class AiPromptLibrary {
     private final String intentPrompt;
     private final String uiPrompt;
     private final String pagePrompt;
+    private final String localizePrompt;
     private final JsonNode contract;
     private final JsonNode catalogSchema;
     private final List<JsonNode> uiExamples;
@@ -39,6 +40,7 @@ public class AiPromptLibrary {
         this.intentPrompt = stripComments(read(BASE + "prompts/intent.md"));
         this.uiPrompt = stripComments(read(BASE + "prompts/ui.md"));
         this.pagePrompt = stripComments(read(BASE + "prompts/page.md"));
+        this.localizePrompt = stripComments(read(BASE + "prompts/localize.md"));
         this.contract = mapper.readTree(read(BASE + "catalog.json"));
         this.catalogSchema = mapper.readTree(read("a2ui/catalog/bite-to-business.catalog.json"));
         List<JsonNode> examples = new ArrayList<>();
@@ -76,6 +78,11 @@ public class AiPromptLibrary {
 
     public String pagePrompt() {
         return pagePrompt;
+    }
+
+    /** Prompt dịch/sửa câu chữ khi khôi phục trang AI (đổi ngôn ngữ) mà vẫn giữ nguyên bố cục. */
+    public String localizePrompt() {
+        return localizePrompt;
     }
 
     public JsonNode contract() {

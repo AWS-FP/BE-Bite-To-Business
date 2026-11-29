@@ -61,6 +61,12 @@ Website bán thực phẩm tươi và nguyên liệu bếp **trực tiếp** (kh
 - **Yêu cầu sản phẩm mới**: khách gửi tên, link tham khảo, ghi chú; bộ phận kho phản hồi và có thể báo qua email.
 - Thông báo trong web và email theo cài đặt của khách; có đăng ký nhận bản tin khuyến mãi.
 
+## 9b. Trợ lý mua hàng làm được gì
+
+- Đọc **đơn của chính khách đang đăng nhập** (mã đơn, trạng thái, thanh toán, từng gói: ngày giao, đang chờ shipper / đang giao / đã giao, còn được yêu cầu trả hàng không) để trả lời "đơn của tôi tới đâu rồi". Không đọc đơn của người khác.
+- **Đặt nhanh**: khách nói tên sản phẩm (và số lượng) thì trợ lý thêm vào giỏ, tự làm tròn theo MOQ/bước và tồn kho, rồi mở trang giỏ hàng. Khách vẫn tự kiểm tra giỏ, chia gói giao, xác nhận báo giá và thanh toán.
+- Mở nhanh các trang: giỏ hàng/báo giá, đơn hàng, yêu thích, hồ sơ, danh mục.
+
 ## 10. Chức năng CHƯA có (trả lời là chưa hỗ trợ, không hứa)
 
 Công nợ, mua chịu, trả chậm, hạng thành viên/điểm thưởng, đơn định kỳ, tự động đặt lại đơn cũ, đổi địa chỉ hoặc giờ giao sau khi đặt đơn, giao ngoài TP.HCM, nhiều kho, mẫu thử, gửi chứng từ theo yêu cầu, thanh toán ngoài SePay QR. AI không tự hủy đơn, hoàn tiền, áp mã hay thanh toán thay khách.

@@ -26,7 +26,8 @@ public class A2uiValidator {
             "/forYou", "/reorder");
     /** Danh sách không phải sản phẩm và component duy nhất được dùng nó. */
     private static final Map<String, String> OTHER_LISTS = Map.of("/categories", "CategoryGrid", "/home/combos",
-            "ComboList", "/home/banners", "BannerCarousel", "/home/promotions", "PromotionList");
+            "ComboList", "/home/banners", "BannerCarousel", "/home/promotions", "PromotionList",
+            "/orders", "OrderStatusList");
     /** Component chỉ được bind đúng một danh sách sản phẩm riêng. */
     private static final Map<String, String> DEDICATED_PRODUCT_LIST = Map.of("ReorderList", "/reorder");
     private static final Set<String> LIST_PATHS = new HashSet<>();
@@ -35,7 +36,7 @@ public class A2uiValidator {
         LIST_PATHS.addAll(OTHER_LISTS.keySet());
     }
     private static final Pattern BINDABLE = Pattern.compile(
-            "^/(query/(text|sort)|resultCount|products|favorites|categories|recentlyViewed|forYou|reorder"
+            "^/(query/(text|sort)|resultCount|products|favorites|categories|recentlyViewed|forYou|reorder|orders"
                     + "|home/(featured|bestSelling|deepDiscount|topRated|flashSale|combos|banners|promotions))"
                     + "(/\\d{1,2})?$");
     private static final Pattern LIST_INDEX = Pattern.compile(
@@ -378,6 +379,13 @@ public class A2uiValidator {
             }
             checkText(where, item.asString(), errors);
         }
+    }
+
+    /** Lỗi câu chữ của một literal (rỗng nếu dùng được); dùng để sửa đúng câu vi phạm thay vì dựng lại cả trang. */
+    public List<String> textProblems(String text) {
+        List<String> errors = new ArrayList<>();
+        checkText("text", text, errors);
+        return errors;
     }
 
     /** Literal do model viết: giới hạn độ dài, cấm số tiền/% (phải bind data model) và cấm thẻ HTML. */

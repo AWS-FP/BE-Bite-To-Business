@@ -66,6 +66,15 @@ public record RunAgentInput(
             @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9-]*$")
             String anonId,
-            Boolean personalizationEnabled) {
+            Boolean personalizationEnabled,
+            /** home: khối nhúng trong trang chủ, chỉ dùng danh sách riêng của khách (không lặp các section trang chủ). */
+            @Pattern(regexp = "home")
+            String placement,
+            /** Trang khách đang xem khi chat: product (chi tiết sản phẩm), cart, orders hoặc other. */
+            @Pattern(regexp = "product|cart|orders|other")
+            String currentPage,
+            /** Sản phẩm đang xem khi currentPage=product (để hiểu "món này"). */
+            @Pattern(regexp = "^[0-9a-fA-F-]{36}$")
+            String currentProductId) {
     }
 }
