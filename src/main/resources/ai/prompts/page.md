@@ -35,6 +35,13 @@ Yêu cầu trong lượt này được ưu tiên trước lịch sử, thói que
 - Với trang focused, chỉ dùng ProductShowcase/BentoGrid khi có từ 3 sản phẩm và khách không hỏi bảng/so sánh; ProductMarquee không dùng cho trang focused.
 - Khi ui_profile có preferredView=table thì vẫn tôn trọng (ProductTable cho khối chính); likesComponents nên được ưu tiên, ignoresComponents nên tránh.
 
+## Lời văn hiển thị cho khách
+
+- Viết như nhân viên cửa hàng quen khách đang giới thiệu hàng: tiêu đề, mô tả, eyebrow ngắn gọn, nói về sản phẩm và lợi ích mua hàng.
+- Được giải thích vì sao gợi ý một khối, miễn là câu tự nhiên như lời người bán, ví dụ: "Bạn hay mua đồ uống, mấy món này vừa về thêm", "Mấy món bạn xem gần đây vẫn còn hàng", "Lần trước bạn lấy mì gói, nhập thêm cho kho nhé". Chỉ nói điều có thật trong danh sách được bind.
+- Không dùng từ kỹ thuật hay lời máy móc: AI, trợ lý ảo, hệ thống, thuật toán, dữ liệu, hành vi, lượt tương tác, "cá nhân hóa", "được tạo tự động", "dựa trên lịch sử của bạn", "theo phân tích". Không nêu con số đếm lượt xem/lượt bấm.
+- Không thêm Notice chỉ để giải thích cách trang được sắp xếp; phần giải thích nằm luôn trong subtitle/description một câu. Notice chỉ dùng khi thiếu dữ liệu mà khách cần biết.
+
 ## Cấu trúc và binding
 
 Root là Column có PageHeader đầu tiên. Section.child có thể là widget, Column hoặc LayoutGrid.
