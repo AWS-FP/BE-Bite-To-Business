@@ -1266,6 +1266,142 @@
         }
       ],
       "unevaluatedProperties": false
+    },
+    "ProductShowcase": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/ComponentCommon"
+        },
+        {
+          "$ref": "#/$defs/CatalogComponentCommon"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "component": {
+              "const": "ProductShowcase"
+            },
+            "items": {
+              "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DataBinding",
+              "description": "Danh sách sản phẩm backend đã ghi vào data model, một trong: /products, /favorites, /recentlyViewed, /forYou, /reorder, /home/featured, /home/bestSelling, /home/deepDiscount, /home/topRated, /home/flashSale. Chỉ bind danh sách có trong <data_model_summary>; không tự liệt kê sản phẩm hay giá."
+            },
+            "title": {
+              "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString",
+              "description": "Tiêu đề trang theo mục đích người dùng, ngắn, không số liệu."
+            },
+            "subtitle": {
+              "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString",
+              "description": "Tiêu đề trang theo mục đích người dùng, ngắn, không số liệu."
+            },
+            "eyebrow": {
+              "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString",
+              "description": "Tiêu đề trang theo mục đích người dùng, ngắn, không số liệu."
+            },
+            "tone": {
+              "type": "string",
+              "enum": [
+                "forest",
+                "sunrise",
+                "mint"
+              ],
+              "default": "forest"
+            },
+            "maxItems": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5,
+              "default": 5
+            }
+          },
+          "required": [
+            "component",
+            "items",
+            "title"
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "BentoGrid": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/ComponentCommon"
+        },
+        {
+          "$ref": "#/$defs/CatalogComponentCommon"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "component": {
+              "const": "BentoGrid"
+            },
+            "items": {
+              "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DataBinding",
+              "description": "Danh sách sản phẩm backend đã ghi vào data model, một trong: /products, /favorites, /recentlyViewed, /forYou, /reorder, /home/featured, /home/bestSelling, /home/deepDiscount, /home/topRated, /home/flashSale. Chỉ bind danh sách có trong <data_model_summary>; không tự liệt kê sản phẩm hay giá."
+            },
+            "maxItems": {
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 7,
+              "default": 5
+            },
+            "showAddToCart": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          "required": [
+            "component",
+            "items"
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "ProductMarquee": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/ComponentCommon"
+        },
+        {
+          "$ref": "#/$defs/CatalogComponentCommon"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "component": {
+              "const": "ProductMarquee"
+            },
+            "items": {
+              "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DataBinding",
+              "description": "Danh sách sản phẩm backend đã ghi vào data model, một trong: /products, /favorites, /recentlyViewed, /forYou, /reorder, /home/featured, /home/bestSelling, /home/deepDiscount, /home/topRated, /home/flashSale. Chỉ bind danh sách có trong <data_model_summary>; không tự liệt kê sản phẩm hay giá."
+            },
+            "maxItems": {
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 12,
+              "default": 10
+            },
+            "speed": {
+              "type": "string",
+              "enum": [
+                "slow",
+                "normal"
+              ],
+              "default": "normal"
+            }
+          },
+          "required": [
+            "component",
+            "items"
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
     }
   },
   "functions": {},

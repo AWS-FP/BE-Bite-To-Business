@@ -158,6 +158,18 @@ public class GenerativeUiService {
         boolean personalize = customerId != null && state != null && Boolean.TRUE.equals(state.personalizationEnabled());
         UiProfile profile = personalize ? profiles.profile(customerId, null) : UiProfile.empty();
         Map<String, Object> context = personalize ? shoppingContext(customerId, profile) : Map.of();
+        if ("page".equals(input.mode()) && isGeneralBrowse(latest)) {
+            // Câu duyệt chung (khối "Dành riêng cho bạn" ở trang chủ, /ai mặc định) luôn dựng trang. Không qua model
+            // phân loại vì kết quả phân loại dao động (lúc ra trang, lúc ra câu trả lời chữ) khiến khối lúc hiện lúc không.
+            Intent browse = new Intent(List.of("SEARCH_PRODUCT"), mapper.createObjectNode(), mapper.createArrayNode(),
+                    false, null);
+            if (input.stablePage() != null) {
+                restorePage(input.stablePage(), latest, locale, sink);
+            } else {
+                generatePage(browse, latest, state, locale, customerId, personalize, profile, sink);
+            }
+            return;
+        }
         Intent intent;
         try {
             intent = classify(history, latest, state, context);
@@ -796,6 +808,17 @@ public class GenerativeUiService {
         components.add(Map.of("id", "header", "component", "PageHeader", "title",
                 data.query() == null ? "Gợi ý mua sắm" : "Kết quả cho “" + data.query() + "”"));
         Map<String, Integer> lists = data.lists();
+        // Trang dự phòng vẫn có khối trưng bày từ thói quen (dành cho bạn / vừa xem) để không chỉ là một lưới.
+        String showcase = lists.getOrDefault("/forYou", 0) > 0 ? "/forYou"
+                : lists.getOrDefault("/recentlyViewed", 0) > 0 ? "/recentlyViewed" : null;
+        if (showcase != null && data.query() == null) {
+            sections.add("showcase");
+            boolean en = "en".equals(data.summary().get("locale"));
+            components.add(Map.of("id", "showcase", "component", "ProductShowcase", "items", Map.of("path", showcase),
+                    "title", "/forYou".equals(showcase) ? (en ? "Picked from your habits" : "Chọn theo thói quen của bạn")
+                            : (en ? "Continue where you left off" : "Xem tiếp sản phẩm bạn quan tâm"),
+                    "maxItems", 5));
+        }
         if (lists.getOrDefault("/products", 0) > 0) {
             sections.add("main");
             components.add(Map.of("id", "main", "component", "Section", "title", "Sản phẩm phù hợp", "variant",
