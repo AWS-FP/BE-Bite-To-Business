@@ -105,12 +105,14 @@ public class WarehouseProductService {
     }
 
     @Transactional(readOnly = true)
-    public WarehouseProductRepository.EditPage editable(UUID userId, String keyword, int page, int size) {
+    public WarehouseProductRepository.EditPage editable(UUID userId, String keyword, int page, int size, String status) {
         requireLogistics(userId);
         String q = keyword == null ? "" : keyword.trim();
         if (q.length() > 160 || page < 0 || size < 1 || size > 50)
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
-        return products.editable(q, page, size);
+        if (!"DRAFT".equals(status) && !"PUBLISHED".equals(status) && !"ALL".equals(status))
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        return products.editable(q, page, size, status);
     }
 
     @Transactional(readOnly = true)
@@ -123,24 +125,18 @@ public class WarehouseProductService {
     public CreatedProduct update(UUID userId, UUID id, CreateWarehouseProductRequest request, MultipartFile file) {
         requireLogistics(userId);
         String status = products.lockEditable(id);
+        if (!"DRAFT".equals(status)) throw new BusinessException(ErrorCode.WAREHOUSE_PRODUCT_NOT_DRAFT);
         var existing = products.editDetail(id);
         if (!Objects.equals(request.sku(), existing.get("sku")) || !Objects.equals(request.unit(), existing.get("unit")))
             throw new BusinessException(ErrorCode.ACCESS_DENIED);
-        boolean draft = "DRAFT".equals(status);
-        // Published commercial settings are managed through the existing executive workflow.
-        if (!draft && (!sameNumber(request.price(), existing.get("price"))
-                || !sameNumber(request.vat(), existing.get("vat"))
-                || !sameNumber(request.minOrder(), existing.get("minOrder"))
-                || !sameTiers(request, existing.get("tiers"))))
-            throw new BusinessException(ErrorCode.CONFLICT);
-        validateEdit(request, existing, draft);
+        validateEdit(request, existing);
         var image = upload(file);
         products.update(id, userId, request, image == null ? null : image.url(), image == null ? null : image.publicId(),
-                draft, !sameNutrition(request, existing), !sameTiers(request, existing.get("tiers")));
+                !sameNutrition(request, existing), !sameTiers(request, existing.get("tiers")));
         return new CreatedProduct(id, request.sku(), status);
     }
 
-    private void validateEdit(CreateWarehouseProductRequest request, Map<String, Object> existing, boolean draft) {
+    private void validateEdit(CreateWarehouseProductRequest request, Map<String, Object> existing) {
         // Reuse the creation DTO's Bean Validation constraints. Only existing legacy omissions
         // may remain unchanged; an edit cannot clear a populated required field.
         for (var violation : validator.validate(request)) {
@@ -164,8 +160,8 @@ public class WarehouseProductService {
         if (!Objects.equals(request.distributorId(), existing.get("distributorId")) &&
                 (request.distributorId() == null || !distributors.existsById(request.distributorId())))
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
-        if (draft && !sameTiers(request, existing.get("tiers"))) validateTiers(request);
-        if (draft && request.price() != null && request.tiers().stream().anyMatch(t -> t.price().compareTo(request.price()) > 0))
+        if (!sameTiers(request, existing.get("tiers"))) validateTiers(request);
+        if (request.price() != null && request.tiers().stream().anyMatch(t -> t.price().compareTo(request.price()) > 0))
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         for (var entry : Map.of("descriptionVi", java.util.Optional.ofNullable(request.descriptionVi()),
                 "descriptionEn", java.util.Optional.ofNullable(request.descriptionEn()),

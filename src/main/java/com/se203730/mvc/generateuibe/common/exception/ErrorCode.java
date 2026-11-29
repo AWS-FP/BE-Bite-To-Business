@@ -85,6 +85,8 @@ public enum ErrorCode {
     QUOTE_PRODUCT_VAT_MISSING(HttpStatus.CONFLICT, "VAT rates are missing for one or more products."),
     QUOTE_APPROVAL_NOT_READY(HttpStatus.SERVICE_UNAVAILABLE, "Final quote approval is not available yet."),
 
+    WAREHOUSE_PRODUCT_NOT_DRAFT(HttpStatus.CONFLICT, "Only draft products can be edited by logistics staff."),
+
     DELIVERY_TRIP_NOT_FOUND(HttpStatus.NOT_FOUND, "No assigned delivery trip was found."),
     DELIVERY_STOP_NOT_FOUND(HttpStatus.NOT_FOUND, "The stop was not found in this delivery trip."),
     DELIVERY_TRIP_INVALID_STATE(HttpStatus.CONFLICT, "The delivery trip is not in the required state."),
