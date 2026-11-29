@@ -194,7 +194,7 @@ public class GenerativeUiService {
         }
         // Trang chi tiết sản phẩm: "món này" = sản phẩm đang xem. Biến mới (final) vì phía dưới có lambda dùng intent.
         Map<String, Object> current = "page".equals(input.mode()) ? null : currentProduct(state, locale);
-        Intent intent = withCurrentProduct(classified, latest, current);
+        Intent intent = asSimilarRequest(withCurrentProduct(classified, latest, current), latest);
         Route route = route(intent);
         if ("page".equals(input.mode()) && (route == Route.GENERATE_UI || intent.intents().contains("CHECK_PROMOTIONS"))) {
             log.info("AI page intent {}", intent.intents());
@@ -793,6 +793,18 @@ public class GenerativeUiService {
             "CHECK_STOCK_AVAILABILITY", "CHECK_MOQ_AND_SPEC", "CHECK_SHELF_LIFE", "GET_COMPLIANCE_DOCS",
             "RECOMMEND_SUBSTITUTE", "RECOMMEND_BUNDLE", "ADD_TO_CART", "SEARCH_PRODUCT");
 
+    /** Câu xin sản phẩm tương tự/thay thế (dù model phân loại là tìm kiếm) — để không trả lại chính món đó. */
+    private static final Pattern SIMILAR_REQUEST = Pattern.compile(
+            ".*\\b(tuong tu|thay the|similar|alternatives?|substitutes?)\\b.*");
+
+    private Intent asSimilarRequest(Intent intent, String latest) {
+        if (intent.intents().contains("RECOMMEND_SUBSTITUTE") || !SIMILAR_REQUEST.matcher(normalized(latest)).matches())
+            return intent;
+        List<String> intents = new ArrayList<>(intent.intents());
+        intents.add(0, "RECOMMEND_SUBSTITUTE");
+        return new Intent(intents, intent.slots(), intent.requests(), intent.needsClarification(), intent.question());
+    }
+
     /** Sản phẩm khách đang xem (state.currentProductId), hoặc null. */
     private Map<String, Object> currentProduct(AgentState state, String locale) {
         if (state == null || !"product".equals(state.currentPage()) || state.currentProductId() == null) return null;
@@ -848,7 +860,7 @@ public class GenerativeUiService {
                     mapper.createArrayNode(), false, null);
             rows = rows(recommendProducts(purpose, request, List.of(), null, locale));
         } else {
-            rows = rows(products.search(List.of(ProductSearchTool.searchTerm(name)), "relevance", 9, locale));
+            rows = rows(products.similar(name, locale, 9));
         }
         List<Map<String, Object>> picked = rows.stream().filter(row -> !java.util.Objects.equals(row.get("productId"), currentId))
                 .limit(8).toList();
@@ -1569,6 +1581,10 @@ public class GenerativeUiService {
      */
     private SearchResult findProducts(Intent intent, List<String> keywords, AttributeQuery attributes, String sort,
             String locale, int size) {
+        // "Sản phẩm tương tự / thay thế X": cùng loại với X nhưng không gồm chính X.
+        if (intent.intents().contains("RECOMMEND_SUBSTITUTE") && attributes == null && keywords.size() == 1) {
+            return products.similar(keywords.get(0), locale, size);
+        }
         if (attributes != null) {
             return products.searchByAttributes(attributes, locale, size);
         }
