@@ -815,7 +815,7 @@ public class GenerativeUiService {
             sections.add("showcase");
             boolean en = "en".equals(data.summary().get("locale"));
             components.add(Map.of("id", "showcase", "component", "ProductShowcase", "items", Map.of("path", showcase),
-                    "title", "/forYou".equals(showcase) ? (en ? "Picked from your habits" : "Chọn theo thói quen của bạn")
+                    "title", "/forYou".equals(showcase) ? (en ? "You may also like" : "Có thể bạn sẽ thích")
                             : (en ? "Continue where you left off" : "Xem tiếp sản phẩm bạn quan tâm"),
                     "maxItems", 5));
         }

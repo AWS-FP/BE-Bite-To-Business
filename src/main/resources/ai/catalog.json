@@ -131,7 +131,7 @@
     "Card": "Khung bao một child.",
     "Divider": "Đường phân cách.",
     "Button": "Nút; child là id của Text; action chỉ trong danh sách actions.",
-    "PageHeader": "[page] Đầu trang: title theo mục đích người dùng, subtitle giải thích cách sắp trang. Đặt đầu tiên, tối đa 1.",
+    "PageHeader": "[page] Đầu trang: title theo mục đích người dùng, subtitle ngắn giới thiệu nội dung trang như lời cửa hàng (không giải thích cách trang được sắp xếp). Đặt đầu tiên, tối đa 1.",
     "Section": "[page] Một khối nội dung có tiêu đề; child là một component (bọc nhiều phần tử trong Column). variant plain|card|highlight (highlight tối đa 1).",
     "ProductGrid": "Lưới thẻ sản phẩm từ một danh sách sản phẩm; columns 2|3|4; density; showPriceTiers; showAddToCart.",
     "ProductTable": "Bảng so sánh từ một danh sách sản phẩm; columns trong image,name,spec,origin,price,priceTiers,moq,stock; highlight none|lowestPrice|inStock.",

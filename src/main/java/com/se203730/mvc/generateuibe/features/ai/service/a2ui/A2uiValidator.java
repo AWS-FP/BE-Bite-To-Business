@@ -46,6 +46,14 @@ public class A2uiValidator {
     private static final int CHAT_MAX_COMPONENTS = 25;
     private static final int CHAT_MAX_DEPTH = 6;
     private static final int PAGE_MAX_SECTIONS = 6;
+    /**
+     * Literal phải nghe như lời người bán. Câu giải thích tự nhiên ("Bạn hay mua đồ uống…") được phép; chỉ chặn từ
+     * kỹ thuật/máy móc: AI, hệ thống, thuật toán, dữ liệu hành vi, lượt tương tác, cá nhân hóa, "theo phân tích"…
+     */
+    private static final Pattern SYSTEM_WORDS = Pattern.compile(
+            "(?<![\\p{L}\\d])(AI|A\\.I\\.)(?![\\p{L}\\d])|(?iu)(trí tuệ nhân tạo|trợ lý ảo|hệ thống|tương tác|cá nhân ho[áa]|"
+                    + "thuật toán|dữ liệu (của bạn|người dùng|hành vi)|lịch sử (duyệt|truy cập)|hành vi|theo phân tích|"
+                    + "tự động tạo|được tạo tự động|personali[sz]|algorithm|browsing history|machine learning|generated)");
     private static final Pattern MONEY = Pattern.compile("\\d[\\d.,]*\\s*(đ|vnd|₫|%)", Pattern.CASE_INSENSITIVE);
     private static final Pattern ID = Pattern.compile("^[A-Za-z][A-Za-z0-9_-]{0,63}$");
 
@@ -382,6 +390,9 @@ public class A2uiValidator {
         }
         if (MONEY.matcher(text).find()) {
             errors.add(where + " không được ghi số tiền hoặc % vào literal");
+        }
+        if (SYSTEM_WORDS.matcher(text).find()) {
+            errors.add(where + " dùng từ kỹ thuật (AI, hệ thống, tương tác, cá nhân hóa…); viết tự nhiên như lời người bán");
         }
         if (text.contains("<") && text.contains(">")) {
             errors.add(where + " không được chứa HTML");
