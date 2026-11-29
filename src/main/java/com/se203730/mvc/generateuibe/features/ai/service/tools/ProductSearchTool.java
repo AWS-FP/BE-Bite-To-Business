@@ -297,6 +297,38 @@ public class ProductSearchTool {
         });
     }
 
+    /**
+     * Sản phẩm tương tự một món: cùng danh mục với món đó, rồi các món tên gần giống — KHÔNG gồm chính món đó
+     * (tìm theo đúng tên thì kết quả đầu luôn là chính nó).
+     */
+    @SuppressWarnings("unchecked")
+    public SearchResult similar(String subject, String locale, int size) {
+        int limit = Math.max(1, Math.min(size, MAX_PRODUCTS));
+        List<Map<String, Object>> found = (List<Map<String, Object>>) withFacts(
+                search(List.of(subject), "relevance", 5, locale), locale, 5).dataModel().get("products");
+        if (found.isEmpty()) return result(List.of(), subject, "relevance");
+        String wanted = normalizedWords(subject);
+        Map<String, Object> self = found.stream().filter(row -> {
+            String name = normalizedWords(String.valueOf(row.get("name")));
+            return name.equals(wanted) || name.contains(wanted) || wanted.contains(name);
+        }).findFirst().orElse(found.get(0));
+        Object selfId = self.get("productId");
+        List<String> terms = new ArrayList<>();
+        if (self.get("facts") instanceof Map<?, ?> facts && facts.get("category") instanceof String category
+                && !category.isBlank()) terms.add(category);
+        List<Map<String, Object>> pool = new ArrayList<>();
+        if (!terms.isEmpty()) {
+            pool.addAll((List<Map<String, Object>>) search(terms, "relevance", limit + 4, locale).dataModel().get("products"));
+        }
+        pool.addAll(found);
+        Map<Object, Map<String, Object>> byId = new LinkedHashMap<>();
+        for (Map<String, Object> row : pool) {
+            Object id = row.get("productId");
+            if (id != null && !id.equals(selfId)) byId.putIfAbsent(id, row);
+        }
+        return result(byId.values().stream().limit(limit).toList(), subject, "relevance");
+    }
+
     public SearchResult recommendationCandidates(String locale) {
         return result(byIds(knowledge.recommendationCandidates(MAX_PRODUCTS), locale), null, "relevance");
     }
