@@ -86,6 +86,8 @@ public enum ErrorCode {
     QUOTE_APPROVAL_NOT_READY(HttpStatus.SERVICE_UNAVAILABLE, "Final quote approval is not available yet."),
 
     WAREHOUSE_PRODUCT_NOT_DRAFT(HttpStatus.CONFLICT, "Only draft products can be edited by logistics staff."),
+    WAREHOUSE_PRODUCT_SKU_EXISTS(HttpStatus.CONFLICT, "The product SKU already exists."),
+    WAREHOUSE_PRODUCT_UNIT_IN_USE(HttpStatus.CONFLICT, "The selling unit is in use by stock or related transactions."),
 
     DELIVERY_TRIP_NOT_FOUND(HttpStatus.NOT_FOUND, "No assigned delivery trip was found."),
     DELIVERY_STOP_NOT_FOUND(HttpStatus.NOT_FOUND, "The stop was not found in this delivery trip."),
