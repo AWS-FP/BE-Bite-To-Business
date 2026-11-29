@@ -46,9 +46,10 @@ public class WarehouseProductController {
     @GetMapping
     public ResponseEntity<ResponseObject<WarehouseProductRepository.EditPage>> editable(
             @CurrentUserUUID UUID userId, @RequestParam(defaultValue = "") String q,
-            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
+            @RequestParam(defaultValue = "DRAFT") String status) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(new ResponseObject<>(200, "Editable products", products.editable(userId, q, page, size)));
+                .body(new ResponseObject<>(200, "Editable products", products.editable(userId, q, page, size, status)));
     }
 
     @GetMapping("/{productId}")

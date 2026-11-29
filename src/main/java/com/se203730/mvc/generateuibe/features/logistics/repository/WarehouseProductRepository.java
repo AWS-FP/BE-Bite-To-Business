@@ -23,16 +23,17 @@ public class WarehouseProductRepository {
     }
     public record EditPage(List<Map<String, Object>> items, long total, int totalPages) {}
 
-    public EditPage editable(String keyword, int page, int size) {
+    public EditPage editable(String keyword, int page, int size, String status) {
         var p = new MapSqlParameterSource("q", keyword).addValue("limit", size)
-                .addValue("offset", (long) page * size);
-        String from = " from public.products p where p.status in ('DRAFT','PUBLISHED') and p.unit_code <> 'COMBO' ";
+                .addValue("offset", (long) page * size).addValue("status", status);
+        String from = " from public.products p where p.status in ('DRAFT','PUBLISHED') and (:status = 'ALL' or cast(p.status as text) = :status) and p.unit_code <> 'COMBO' ";
         String order = " order by p.name_vi, p.id ";
         if (!keyword.isBlank()) {
             from = """
                     from public.products p
                     left join catalog_search.ranked(:q) ranked on ranked.product_id=p.id
-                    where p.status in ('DRAFT','PUBLISHED') and p.unit_code <> 'COMBO'
+                    where p.status in ('DRAFT','PUBLISHED')
+                    and (:status = 'ALL' or cast(p.status as text) = :status) and p.unit_code <> 'COMBO'
                     and catalog_search.fold_v1(:q) <> ''
                     and (ranked.product_id is not null or
                         starts_with(replace(catalog_search.fold_v1(p.sku),' ',''),replace(catalog_search.fold_v1(:q),' ','')) or
@@ -82,7 +83,7 @@ public class WarehouseProductRepository {
 
     public String lockEditable(UUID id) {
         var rows = jdbc.queryForList("""
-                select status from public.products where id=:id and status in ('DRAFT','PUBLISHED')
+                select status from public.products where id=:id
                 and unit_code <> 'COMBO' for update
                 """, new MapSqlParameterSource("id", id), String.class);
         if (rows.isEmpty()) throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
@@ -156,7 +157,7 @@ public class WarehouseProductRepository {
         }
     }
 
-    public void update(UUID id, UUID userId, CreateWarehouseProductRequest r, String imageUrl, String imageId, boolean draft, boolean nutritionChanged, boolean tiersChanged) {
+    public void update(UUID id, UUID userId, CreateWarehouseProductRequest r, String imageUrl, String imageId, boolean nutritionChanged, boolean tiersChanged) {
         var p = parameters(id, userId, r, imageUrl, imageId);
         jdbc.update("""
                 update public.products set category_id=:category,brand_id=:brand,distributor_id=:distributor,
@@ -181,7 +182,6 @@ public class WarehouseProductRepository {
             jdbc.update("delete from public.product_nutrition_facts where product_id=:id", p);
             insertNutrition(id, r);
         }
-        if (!draft) return;
         jdbc.update("""
                 update public.products set min_order_quantity=:minOrder,
                   vat_updated_at=case when vat_rate is distinct from :vat then now() else vat_updated_at end,
