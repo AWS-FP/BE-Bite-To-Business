@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
@@ -90,11 +91,13 @@ public class GenerativeUiService {
     private final UiProfileService profiles;
     private final UserProfileRepository customers;
     private final UserSearchHistoryRepository searches;
+    private final AnswerComposer answers;
 
     public GenerativeUiService(BedrockClient bedrock, AiPromptLibrary library, A2uiValidator validator,
             ProductSearchTool products, PageDataTool pageData, UiProfileService profiles,
             UserProfileRepository customers, UserSearchHistoryRepository searches,
-            AiModelRequestRepository modelRequests, ObjectMapper mapper) {
+            AiModelRequestRepository modelRequests, ObjectMapper mapper, AnswerComposer answers) {
+        this.answers = answers;
         this.customers = customers;
         this.searches = searches;
         this.bedrock = bedrock;
@@ -182,13 +185,25 @@ public class GenerativeUiService {
             if (subject.isBlank() && !intent.slots().path("product_names").isEmpty())
                 subject = String.join(", ", words(intent.slots().path("product_names")));
             if (subject.isBlank() && state != null && state.lastQuery() != null) subject = state.lastQuery();
-            sendText(sink, "en".equals(locale) ? "Opening a dedicated comparison page." : "Mình mở trang so sánh riêng để bạn xem đầy đủ nhé.");
+            // Câu so sánh thường kèm câu hỏi "cái nào hợp … hơn": trả lời ngắn từ dữ liệu trước khi mở trang bảng.
+            String verdict = null;
+            if (wantsGroundedAnswer(intent, latest) && !subject.isBlank()) {
+                List<String> names = java.util.Arrays.stream(subject.split(",")).map(String::trim)
+                        .filter(name -> !name.isBlank()).toList();
+                SearchResult compared = products.withFacts(
+                        findProducts(intent, names, attributes(intent, names), "", locale, 8), locale, 8);
+                verdict = answers.compose(latest, history, locale, rows(compared), wantsReviews(intent, latest))
+                        .orElse(null);
+            }
+            sendText(sink, verdict != null ? verdict + ("en".equals(locale)
+                    ? "\n\nOpening the full comparison page." : "\n\nMình mở trang so sánh đầy đủ để bạn xem chi tiết nhé.")
+                    : "en".equals(locale) ? "Opening a dedicated comparison page." : "Mình mở trang so sánh riêng để bạn xem đầy đủ nhé.");
             sink.send(event("CUSTOM", "name", "open_ai_page", "value", Map.of("prompt", latest, "subject", subject, "view", "table")));
             return;
         }
         log.info("AI intent {} → {}", intent.intents(), route);
         if (route == Route.GENERATE_UI) {
-            generateUi(intent, latest, state, locale, profile, sink);
+            generateUi(intent, latest, history, state, locale, profile, sink);
             return;
         }
         if (route == Route.NAVIGATE) {
@@ -198,7 +213,10 @@ public class GenerativeUiService {
             sendText(sink, navigateText(page, locale));
             sendSurface(sink, newSurfaceId("chat"), products.empty().dataModel(), navigateLayout(page, locale));
         } else {
-            sendText(sink, answer(intent, locale));
+            // Chính sách/chức năng chưa có: soạn câu trả lời đủ từng ý từ business-context; số liệu sai nguồn
+            // thì quay về đoạn trích cố định như trước.
+            sendText(sink, answers.compose(latest, history, locale, List.of(), false)
+                    .orElseGet(() -> answer(intent, locale)));
         }
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("locale", locale);
@@ -278,19 +296,30 @@ public class GenerativeUiService {
         input.put("conversation", history);
         if (state != null && state.lastQuery() != null) input.put("last_query", state.lastQuery());
         input.put("shopping_context", context);
-        ModelReply reply = callModel(system, json(input), 1100, 0F, "INTENT");
+        // Câu nhiều ý sinh nhiều "requests" nên cần đủ token; JSON hỏng (thường do bị cắt) thì thử lại một lần.
+        ModelReply reply = callModel(system, json(input), 1800, 0F, "INTENT");
         JsonNode json = parseJson(reply.text());
-        if (json == null || !json.path("intents").isArray() || !"SHOPPING".equals(json.path("scope").asString())) {
+        if (json == null || !json.path("intents").isArray()) {
             record(reply, "FAILED", "INTENT_PARSE");
+            reply = callModel(system, json(input) + "\n\nChỉ trả đúng một JSON hợp lệ, ngắn gọn, tối đa 6 requests.",
+                    1800, 0F, "INTENT");
+            json = parseJson(reply.text());
+        }
+        if (json == null || !json.path("intents").isArray() || !"SHOPPING".equals(json.path("scope").asString())) {
+            record(reply, "FAILED", json == null ? "INTENT_PARSE" : "INTENT_SCOPE");
             return new Intent(List.of(), mapper.createObjectNode(), mapper.createArrayNode(), false, null);
         }
         record(reply, "SUCCEEDED", null);
+        // Bỏ intent lạ/trùng thay vì từ chối cả câu: câu phức tạp thường có một ý model đặt tên ngoài danh sách.
         List<String> intents = new ArrayList<>();
-        json.path("intents").forEach(node -> intents.add(node.asString("")));
-        if (intents.stream().anyMatch(code -> !UI_INTENTS.contains(code) && !NAVIGATE_PAGES.containsKey(code)
-                && !UNSUPPORTED_INTENTS.contains(code) && !POLICY_INTENTS.contains(code))) {
-            return new Intent(List.of(), mapper.createObjectNode(), mapper.createArrayNode(), false, null);
-        }
+        json.path("intents").forEach(node -> {
+            String code = node.asString("");
+            boolean known = UI_INTENTS.contains(code) || NAVIGATE_PAGES.containsKey(code)
+                    || UNSUPPORTED_INTENTS.contains(code) || POLICY_INTENTS.contains(code);
+            if (known && !intents.contains(code)) intents.add(code);
+            else if (!known) log.info("Ignoring unknown AI intent {}", code.length() > 40 ? code.substring(0, 40) : code);
+        });
+        if (intents.isEmpty() && json.path("intents").size() > 0) intents.add("INQUIRE_POLICY");
         JsonNode slots = json.path("slots").isObject() ? json.path("slots") : mapper.createObjectNode();
         if (slots instanceof ObjectNode object) {
             if (object.path("product_name").isString()) object.put("product_name", ProductSearchTool.searchTerm(object.path("product_name").asString()));
@@ -349,8 +378,8 @@ public class GenerativeUiService {
      * gọi ProductSearchTool lấy dữ liệu thật, cho model chọn bố cục, rồi phát text + surface + STATE_SNAPSHOT
      * (FE gửi lại snapshot ở lượt sau để giữ ngắn hạn: kiểu hiển thị, từ khóa, sort).
      */
-    private void generateUi(Intent intent, String latest, AgentState state, String locale, UiProfile profile,
-            EventSink sink)
+    private void generateUi(Intent intent, String latest, String history, AgentState state, String locale,
+            UiProfile profile, EventSink sink)
             throws IOException {
         List<String> keywords = new ArrayList<>();
         intent.slots().path("product_names").forEach(node -> keywords.add(node.asString("")));
@@ -388,8 +417,13 @@ public class GenerativeUiService {
             result = findProducts(intent, keywords, attributes, sort, locale, browseNewest ? 8 : 12);
         }
 
+        boolean grounded = wantsGroundedAnswer(intent, latest);
         if (result.resultCount() == 0) {
-            noMatches(sink, locale, NutritionCriteria.parse(latest).active());
+            // Không có sản phẩm nhưng câu còn ý chính sách (giao hàng, thanh toán…): vẫn trả lời các ý đó.
+            Optional<String> reply = grounded && intent.intents().stream().anyMatch(POLICY_INTENTS::contains)
+                    ? answers.compose(latest, history, locale, List.of(), false) : Optional.empty();
+            if (reply.isPresent()) sendText(sink, reply.get());
+            else noMatches(sink, locale, NutritionCriteria.parse(latest).active());
             return;
         }
         Map<String, Object> preference = preference(intent, state);
@@ -399,7 +433,14 @@ public class GenerativeUiService {
         String profilePrompt = profile.personalized() ? json(profile.toPrompt(Map.of())) : "null";
         JsonNode components = generateComponents(shown, latest, result, preference, profilePrompt, surfaceId);
 
-        sendText(sink, summaryText(result, shown.question(), locale));
+        // Câu nhiều ý/hỏi thông tin: trả lời từng ý bằng dữ liệu thật (facts, đánh giá, chính sách) kèm khối UI.
+        String text = null;
+        if (grounded) {
+            SearchResult withFacts = intent.intents().contains("ASK_PRODUCT_INFO") ? result
+                    : products.withFacts(result, locale, 6);
+            text = answers.compose(latest, history, locale, rows(withFacts), wantsReviews(intent, latest)).orElse(null);
+        }
+        sendText(sink, text != null ? text : summaryText(result, shown.question(), locale));
         sendSurface(sink, surfaceId, result.dataModel(), components);
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("locale", locale);
@@ -831,6 +872,36 @@ public class GenerativeUiService {
         }
         components.add(0, Map.of("id", "root", "component", "Column", "children", children));
         return updateComponents(surfaceId, components);
+    }
+
+    private static final Set<String> GROUNDED_INTENTS = Set.of("ASK_PRODUCT_INFO", "RECOMMEND_SUBSTITUTE",
+            "RECOMMEND_BUNDLE", "CHECK_SHELF_LIFE", "GET_COMPLIANCE_DOCS");
+
+    /**
+     * Câu cần câu trả lời văn bản thật sự (không chỉ "tìm thấy N sản phẩm"): hỏi thông tin/chính sách, nhiều ý,
+     * nhờ khuyên chọn ("cái nào hợp … hơn", "có nên…") hoặc hỏi đánh giá của khách khác.
+     */
+    private static boolean wantsGroundedAnswer(Intent intent, String latest) {
+        if (intent.intents().stream().anyMatch(code -> GROUNDED_INTENTS.contains(code) || POLICY_INTENTS.contains(code)))
+            return true;
+        Set<String> distinct = new java.util.HashSet<>();
+        intent.requests().forEach(part -> distinct.add(part.path("intent").asString("")));
+        if (distinct.size() >= 2 || intent.slots().path("info_topics").size() > 0) return true;
+        return wantsReviews(intent, latest) || normalized(latest).matches(
+                ".*\\b(nen|phu hop|hop voi|tot hon|ngon hon|hon|khac nhau|khac gi|tai sao|vi sao|bao lau|the nao|nhu nao|"
+                        + "co duoc khong|which|better|should|why|how long|difference)\\b.*");
+    }
+
+    private static boolean wantsReviews(Intent intent, String latest) {
+        for (JsonNode topic : intent.slots().path("info_topics"))
+            if (topic.asString("").startsWith("review")) return true;
+        return normalized(latest).matches(".*\\b(danh gia|review|reviews|nhan xet|feedback|cham diem)\\b.*");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> rows(SearchResult result) {
+        Object rows = result.dataModel().get("products");
+        return rows instanceof List<?> list ? (List<Map<String, Object>>) list : List.of();
     }
 
     private boolean needsRecommendation(Intent intent, String latest) {
