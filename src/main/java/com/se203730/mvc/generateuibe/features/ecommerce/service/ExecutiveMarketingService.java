@@ -162,20 +162,25 @@ public class ExecutiveMarketingService {
                 "(ends_at<=CURRENT_TIMESTAMP) as expired,promotion_type,image_url,created_by,published_at,created_at,updated_at from public.promotions where id=:id",
             new MapSqlParameterSource("id",id));
     }
-    /** Delete only campaigns never published, preserving customers' historical promotions. */
+    /** Delete drafts and expired campaigns; retain the existing unpublished archive rule. */
     @Transactional
     public void deletePromotion(UUID id) {
         var params=new MapSqlParameterSource("id",id);
-        var campaign=db.one("select status,published_at from public.promotions " +
-            "where id=:id for update",params);
-        if (!Set.of("DRAFT","ARCHIVED").contains(campaign.get("status")) ||
-            campaign.get("publishedAt")!=null) throw new BusinessException(ErrorCode.CONFLICT);
-        Boolean hasHistory=db.queryForObject("select exists(select 1 from " +
-            "public.promotion_email_deliveries where promotion_id=:id)",params,Boolean.class);
-        if(Boolean.TRUE.equals(hasHistory)) throw new BusinessException(ErrorCode.CONFLICT);
-        // promotion_products is the only product link (V41) and is ON DELETE CASCADE.
-        int deleted=db.update("delete from public.promotions where id=:id " +
-            "and published_at is null and status in ('DRAFT','ARCHIVED')",params);
+        // Use the same server-clock lifecycle as promotions() and the frontend badge.
+        String deletable = "(p.status='DRAFT' or " +
+            "(p.published_at is not null and p.status in ('PUBLISHED','DISABLED') " +
+            "and p.ends_at <= CURRENT_TIMESTAMP) or " +
+            "(p.status='ARCHIVED' and p.published_at is null and not exists " +
+            "(select 1 from public.promotion_email_deliveries d where d.promotion_id=p.id)))";
+        var campaign=db.one("select " + deletable + " as deletable from public.promotions p " +
+            "where p.id=:id for update",params);
+        if (!Boolean.TRUE.equals(campaign.get("deletable"))) throw new BusinessException(ErrorCode.CONFLICT);
+        // Older/shared databases can still contain the nullable legacy product link.
+        // Clear only references to this locked, deletable campaign before deleting it.
+        // The legacy FK uses ON DELETE RESTRICT; the junction and email FKs cascade.
+        db.update("update public.products set promotion_id=null where promotion_id=:id",params);
+        // Product sale prices are not changed by this operation.
+        int deleted=db.update("delete from public.promotions p where p.id=:id and " + deletable,params);
         if(deleted!=1) throw new BusinessException(ErrorCode.CONFLICT);
     }
 
