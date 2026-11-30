@@ -6,6 +6,7 @@ import com.se203730.mvc.generateuibe.features.ecommerce.dto.request.ExecutivePro
 import com.se203730.mvc.generateuibe.features.ecommerce.dto.request.ExecutivePricingRequest;
 import com.se203730.mvc.generateuibe.features.ecommerce.dto.response.EcommercePageResponse;
 import com.se203730.mvc.generateuibe.features.ecommerce.repository.EcommerceExecutiveRepository;
+import com.se203730.mvc.generateuibe.features.ecommerce.repository.EcommerceProductStorage;
 import com.se203730.mvc.generateuibe.features.ecommerce.repository.ExecutiveCatalogSearchRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -41,6 +42,7 @@ public class ExecutiveProductService {
         return db.page("select p.id,p.sku,p.name_vi,p.name_en,p.brand_id,p.category_id,p.status,p.unit_code," +
             "p.image_url,p.vat_rate,p.min_order_quantity,p.quantity_step,p.origin," +
             "p.package_spec_vi,p.package_spec_en,p.description_vi,p.description_en," +
+            EcommerceProductStorage.COLUMNS + "," +
             "p.created_at,p.updated_at,pp.list_price,pp.sale_price,pp.sale_discount_percent " +
             from.toString() + " order by p.updated_at desc,p.id", "select count(*) " + from, p, page, size);
     }

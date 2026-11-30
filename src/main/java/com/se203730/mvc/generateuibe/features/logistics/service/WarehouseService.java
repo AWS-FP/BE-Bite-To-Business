@@ -38,7 +38,8 @@ public class WarehouseService {
     }
 
     @Transactional
-    public StockResponse change(UUID userId, UUID productId, UUID movementId, String type, BigDecimal quantity, String reason) {
+    public StockResponse change(UUID userId, UUID productId, UUID movementId, String type, BigDecimal quantity, String reason,
+            java.time.LocalDate manufacturedOn) {
         requireLogistics(userId);
         if (stocks.isCombo(productId)) throw new BusinessException(ErrorCode.INVALID_REQUEST);
         stocks.createIfMissing(productId, userId, clock.now());
@@ -53,7 +54,8 @@ public class WarehouseService {
         if (previous != null) {
             if (!previous.getProductId().equals(productId) || !previous.getCreatedBy().equals(userId)
                     || !previous.getMovementType().equals(type) || previous.getQuantity().compareTo(quantity) != 0
-                    || !java.util.Objects.equals(previous.getReason(), cleanReason)) {
+                    || !java.util.Objects.equals(previous.getReason(), cleanReason)
+                    || !java.util.Objects.equals(previous.getManufacturedOn(), manufacturedOn)) {
                 throw new BusinessException(ErrorCode.CONFLICT);
             }
             return response(stock);
@@ -72,6 +74,7 @@ public class WarehouseService {
         movement.setMovementType(type);
         movement.setQuantity(quantity);
         movement.setReason(cleanReason);
+        movement.setManufacturedOn("RECEIVE".equals(type) ? manufacturedOn : null);
         movement.setCreatedBy(userId);
         movement.setCreatedAt(now);
         movements.saveAndFlush(movement);

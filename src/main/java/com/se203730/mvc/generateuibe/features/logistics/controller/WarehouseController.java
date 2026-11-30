@@ -8,12 +8,14 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PastOrPresent;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @RestController
@@ -25,7 +27,9 @@ public class WarehouseController {
     private final WarehouseService warehouse;
 
     public record StockChange(@NotNull UUID movementId, @NotNull @Digits(integer = 9, fraction = 3) BigDecimal quantity,
-                              @Size(max = 1000) String reason) {}
+                              @Size(max = 1000) String reason,
+                              // Ngày sản xuất của lô; chỉ dùng cho nhập hàng, để tính hạn còn lại của lô.
+                              @PastOrPresent LocalDate manufacturedOn) {}
 
 
     @GetMapping
@@ -43,13 +47,13 @@ public class WarehouseController {
     public ResponseEntity<ResponseObject<WarehouseService.StockResponse>> receive(@CurrentUserUUID UUID userId,
             @PathVariable UUID productId, @Valid @RequestBody StockChange request) {
         return ResponseEntity.ok(new ResponseObject<>(200, "Success", warehouse.change(userId, productId,
-                request.movementId(), "RECEIVE", request.quantity(), request.reason())));
+                request.movementId(), "RECEIVE", request.quantity(), request.reason(), request.manufacturedOn())));
     }
 
     @PostMapping("/{productId}/adjustments")
     public ResponseEntity<ResponseObject<WarehouseService.StockResponse>> adjust(@CurrentUserUUID UUID userId,
             @PathVariable UUID productId, @Valid @RequestBody StockChange request) {
         return ResponseEntity.ok(new ResponseObject<>(200, "Success", warehouse.change(userId, productId,
-                request.movementId(), "ADJUST", request.quantity(), request.reason())));
+                request.movementId(), "ADJUST", request.quantity(), request.reason(), null)));
     }
 }

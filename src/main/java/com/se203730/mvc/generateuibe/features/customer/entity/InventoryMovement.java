@@ -23,6 +23,7 @@ public class InventoryMovement {
     private String movementType;
     private BigDecimal quantity;
     private String reason;
+    private java.time.LocalDate manufacturedOn;
     private UUID createdBy;
     private Instant createdAt;
 }

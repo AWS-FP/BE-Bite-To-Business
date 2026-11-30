@@ -37,14 +37,17 @@ public class ProductSearchTool {
     private final ProductKnowledgeService knowledge;
     private final ReviewService reviews;
     private final HomePageService home;
+    private final ShelfLifeTool shelfLives;
 
     public ProductSearchTool(ProductService products, ProductPricingService pricing,
-            ProductKnowledgeService knowledge, ReviewService reviews, HomePageService home) {
+            ProductKnowledgeService knowledge, ReviewService reviews, HomePageService home,
+            ShelfLifeTool shelfLives) {
         this.products = products;
         this.pricing = pricing;
         this.knowledge = knowledge;
         this.reviews = reviews;
         this.home = home;
+        this.shelfLives = shelfLives;
     }
 
     public record SearchResult(Map<String, Object> dataModel, Map<String, Object> summary, int resultCount,
@@ -247,8 +250,9 @@ public class ProductSearchTool {
             items.add(item);
         }
         Map<UUID, com.se203730.mvc.generateuibe.features.ecommerce.repository.ProductAttributeSearchRepository.Evidence> evidence = new LinkedHashMap<>();
-        knowledge.evidence(items.stream().map(row -> UUID.fromString((String) row.get("productId"))).toList())
-                .forEach(row -> evidence.put(row.productId(), row));
+        List<UUID> itemIds = items.stream().map(row -> UUID.fromString((String) row.get("productId"))).toList();
+        knowledge.evidence(itemIds).forEach(row -> evidence.put(row.productId(), row));
+        Map<UUID, Map<String, Object>> expiry = shelfLives.describe(itemIds, english);
         for (Map<String, Object> item : items) {
             @SuppressWarnings("unchecked")
             Map<String, Object> facts = (Map<String, Object>) item.get("facts");
@@ -258,6 +262,8 @@ public class ProductSearchTool {
             facts.put("notes", record == null ? (english ? "Product details have not been verified against a source." : "Chi tiết sản phẩm chưa được đối chiếu nguồn.")
                     : pick(english, record.notesVi(), record.notesEn()));
             if (!verified) facts.put("nutrition", List.of());
+            // Hạn còn lại của lô đang bán (ngày sản xuất lúc nhập kho + hạn sử dụng theo nhãn).
+            facts.put("expiry", expiry.get(UUID.fromString((String) item.get("productId"))));
         }
         addRatings(items);
         return items;
@@ -428,6 +434,15 @@ public class ProductSearchTool {
             summary.put("hasPriceTiers", item.get("priceTiers") instanceof List<?> tiers && tiers.size() > 1);
             summary.put("origin", facts.get("origin"));
             summary.put("hasStorageGuide", facts.get("storage") != null);
+            summary.put("shelfLife", facts.get("shelfLife"));
+            if (facts.get("expiry") instanceof Map<?, ?> expiry) {
+                // status: OK | EXPIRED | NO_STOCK | NO_MANUFACTURE_DATE; remaining đã tính sẵn theo ngày hôm nay.
+                summary.put("expiryStatus", expiry.get("status"));
+                summary.put("manufacturedOn", expiry.get("manufacturedOn"));
+                summary.put("expiresOn", expiry.get("expiresOn"));
+                summary.put("shelfLifeRemaining", expiry.get("remaining"));
+                summary.put("daysLeft", expiry.get("daysLeft"));
+            }
             summary.put("hasNutrition", facts.get("nutrition") instanceof List<?> rows && !rows.isEmpty());
             summary.put("hasOriginStory", facts.get("originDetail") != null);
             if (item.containsKey("matchedOn")) {
@@ -462,7 +477,9 @@ public class ProductSearchTool {
         ProductDetailsResponse details = product.details();
         if (details != null) {
             facts.put("netWeightKg", details.netWeightKg());
-            facts.put("storage", pick(english, details.kitchenStorageContentVi(), details.kitchenStorageContentEn()));
+            String storage = pick(english, details.kitchenStorageContentVi(), details.kitchenStorageContentEn());
+            facts.put("storage", storage);
+            facts.put("shelfLife", shelfLife(storage));
             facts.put("technical", pick(english, details.technicalContentVi(), details.technicalContentEn()));
             facts.put("originDetail", pick(english, details.originContentVi(), details.originContentEn()));
             facts.put("compliance", pick(english, details.complianceVatContentVi(), details.complianceVatContentEn()));
@@ -476,6 +493,25 @@ public class ProductSearchTool {
                     }).toList());
         }
         return facts;
+    }
+
+    /**
+     * Hạn sử dụng theo nhãn do bộ phận kho nhập: nằm ở dòng cuối của nội dung bảo quản, dạng
+     * "Hạn sử dụng: 12 tháng kể từ ngày sản xuất" / "Shelf life: ..." (xem warehouseProductForm.ts bên FE).
+     */
+    static String shelfLife(String storage) {
+        if (storage == null) {
+            return null;
+        }
+        String[] lines = storage.split("\\R");
+        String last = lines[lines.length - 1].trim();
+        for (String label : List.of("Hạn sử dụng:", "Shelf life:")) {
+            if (last.startsWith(label)) {
+                String value = last.substring(label.length()).trim();
+                return value.isEmpty() ? null : value;
+            }
+        }
+        return null;
     }
 
     private static String pick(boolean english, String vi, String en) {

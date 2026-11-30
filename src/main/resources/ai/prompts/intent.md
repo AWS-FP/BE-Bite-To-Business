@@ -144,7 +144,7 @@ Cột "Hệ thống xử lý" do backend quyết định sau bước này, khôn
 | `REPORT_DELIVERY_ISSUE` | Báo lỗi giao, muốn hoàn tiền | order_id, issue | — | NAVIGATE (orders) → yêu cầu hoàn tiền |
 | `UPDATE_BILLING_INFO` / `MANAGE_BRANCH_ADDRESS` / `UPDATE_DELIVERY_NOTES` | Sửa thông tin hóa đơn, địa chỉ, ghi chú giao | — | — | NAVIGATE (profile) |
 | `INQUIRE_POLICY` | Hỏi chính sách, quy trình | topic | — | ANSWER |
-| `CHECK_SHELF_LIFE` / `GET_COMPLIANCE_DOCS` | Hỏi hạn dùng, giấy tờ | product_name | product_name | NAVIGATE (trang chi tiết sản phẩm nếu có thông tin); không tự khẳng định |
+| `CHECK_SHELF_LIFE` / `GET_COMPLIANCE_DOCS` | Hỏi hạn dùng, giấy tờ | product_name | product_name | GENERATE_UI: ProductFacts mục storage, có dòng hạn sử dụng theo nhãn kho nhập; không có dữ liệu thì nói chưa có, không tự khẳng định |
 | `RECOMMEND_SUBSTITUTE` / `RECOMMEND_BUNDLE` | Gợi ý thay thế, combo | product_name, purpose | — | GENERATE_UI (tìm theo tên/nhóm); không khẳng định là thay thế tương đương |
 | `CANCEL_ORDER` / `CANCEL_RFQ` | Hủy đơn, hủy báo giá | order_id, package_name | — | UNSUPPORTED qua trợ lý |
 | `UPDATE_DELIVERY_SLOT` / `UPDATE_ORDER_ADDRESS` | Đổi giờ/địa chỉ sau khi đặt | order_id | — | UNSUPPORTED |

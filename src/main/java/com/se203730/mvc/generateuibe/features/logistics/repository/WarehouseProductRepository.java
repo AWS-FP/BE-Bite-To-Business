@@ -64,7 +64,8 @@ public class WarehouseProductRepository {
                   d.volume_cm3 as volume,d.length_cm as length,d.width_cm as width,d.height_cm as height,
                   d.technical_content_vi as "technicalVi",d.technical_content_en as "technicalEn",
                   d.kitchen_storage_content_vi as "storageVi",d.kitchen_storage_content_en as "storageEn",
-                  d.nutrition_basis as "nutritionBasis"
+                  d.nutrition_basis as "nutritionBasis",d.shelf_life_value as "shelfLifeValue",
+                  d.shelf_life_unit as "shelfLifeUnit"
                 from public.products p left join public.product_details d on d.product_id=p.id
                 left join public.product_prices pp on pp.product_id=p.id
                 where p.id=:id and p.status in ('DRAFT','PUBLISHED') and p.unit_code <> 'COMBO'
@@ -120,7 +121,9 @@ public class WarehouseProductRepository {
                 .addValue("length", r.length()).addValue("width", r.width()).addValue("height", r.height())
                 .addValue("technicalVi", r.technicalVi()).addValue("technicalEn", r.technicalEn())
                 .addValue("storageVi", r.storageVi()).addValue("storageEn", r.storageEn())
-                .addValue("nutritionBasis", r.trimmedNutritionBasis());
+                .addValue("nutritionBasis", r.trimmedNutritionBasis())
+                .addValue("shelfLifeValue", r.shelfLifeUnitOrNull() == null ? null : r.shelfLifeValue())
+                .addValue("shelfLifeUnit", r.shelfLifeUnitOrNull());
     }
 
     public void insert(UUID id, UUID userId, CreateWarehouseProductRequest r, String imageUrl, String imageId) {
@@ -138,10 +141,11 @@ public class WarehouseProductRepository {
                 insert into public.product_details (product_id, net_weight_kg, tare_weight_kg, volume_cm3,
                   length_cm, width_cm, height_cm, technical_content_vi, technical_content_en,
                   kitchen_storage_content_vi, kitchen_storage_content_en, compliance_vat_content_vi,
-                  compliance_vat_content_en, origin_content_vi, origin_content_en, nutrition_basis)
+                  compliance_vat_content_en, origin_content_vi, origin_content_en, nutrition_basis,
+                  shelf_life_value, shelf_life_unit)
                 values (:id, :netWeight, :tareWeight, :volume, :length, :width, :height, :technicalVi,
                   :technicalEn, :storageVi, :storageEn, null, null, null, null,
-                  :nutritionBasis)
+                  :nutritionBasis, :shelfLifeValue, :shelfLifeUnit)
                 """, p);
         insertNutrition(id, r);
         jdbc.update("insert into public.product_prices (product_id, list_price) values (:id, :price)", p);
@@ -189,14 +193,15 @@ public class WarehouseProductRepository {
         jdbc.update("""
                 insert into public.product_details(product_id,net_weight_kg,tare_weight_kg,volume_cm3,length_cm,
                   width_cm,height_cm,technical_content_vi,technical_content_en,kitchen_storage_content_vi,
-                  kitchen_storage_content_en,nutrition_basis)
+                  kitchen_storage_content_en,nutrition_basis,shelf_life_value,shelf_life_unit)
                 values (:id,:netWeight,:tareWeight,:volume,:length,:width,:height,:technicalVi,:technicalEn,
-                  :storageVi,:storageEn,:nutritionBasis)
+                  :storageVi,:storageEn,:nutritionBasis,:shelfLifeValue,:shelfLifeUnit)
                 on conflict (product_id) do update set net_weight_kg=excluded.net_weight_kg,
                   tare_weight_kg=excluded.tare_weight_kg,volume_cm3=excluded.volume_cm3,length_cm=excluded.length_cm,
                   width_cm=excluded.width_cm,height_cm=excluded.height_cm,technical_content_vi=excluded.technical_content_vi,
                   technical_content_en=excluded.technical_content_en,kitchen_storage_content_vi=excluded.kitchen_storage_content_vi,
-                  kitchen_storage_content_en=excluded.kitchen_storage_content_en,nutrition_basis=excluded.nutrition_basis,updated_at=now()
+                  kitchen_storage_content_en=excluded.kitchen_storage_content_en,nutrition_basis=excluded.nutrition_basis,
+                  shelf_life_value=excluded.shelf_life_value,shelf_life_unit=excluded.shelf_life_unit,updated_at=now()
                 """, p);
         if (nutritionChanged) {
             jdbc.update("delete from public.product_nutrition_facts where product_id=:id", p);

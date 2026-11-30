@@ -69,6 +69,8 @@ public class ExecutiveCatalogSearchRepository {
             SELECT p.id,p.sku,p.name_vi,p.name_en,p.brand_id,p.category_id,p.status,p.unit_code,
                    p.image_url,p.vat_rate,p.min_order_quantity,p.quantity_step,p.origin,
                    p.package_spec_vi,p.package_spec_en,p.description_vi,p.description_en,
+            """ + EcommerceProductStorage.COLUMNS + """
+            ,
                    p.created_at,p.updated_at,pp.list_price,pp.sale_price,pp.sale_discount_percent
             """;
         return db.page(select + from + " ORDER BY relevance.relevance DESC, p.id ASC",

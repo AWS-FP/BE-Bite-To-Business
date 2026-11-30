@@ -2,7 +2,10 @@ package com.se203730.mvc.generateuibe.features.logistics.dto;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -32,6 +35,9 @@ public record CreateWarehouseProductRequest(
         @NotNull @DecimalMin(value = "0", inclusive = false) @Digits(integer = 8, fraction = 2) BigDecimal height,
         @NotBlank String technicalVi, @NotBlank String technicalEn,
         @NotBlank String storageVi, @NotBlank String storageEn,
+        // Hạn sử dụng theo nhãn: N ngày/tháng/năm kể từ ngày sản xuất; để trống cả hai nếu chưa xác minh.
+        @Min(1) @Max(3650) Integer shelfLifeValue,
+        @Pattern(regexp = "DAY|MONTH|YEAR") String shelfLifeUnit,
         @NotBlank @Pattern(regexp = "KG|BOTTLE|PIECE|PACK|TRAY|BOX|BAG|CAN|TIN|TUB|CASE") String unit,
         @NotNull @DecimalMin("0") @Digits(integer = 14, fraction = 0) BigDecimal price,
         @NotNull @DecimalMin("0") @DecimalMax("100") @Digits(integer = 3, fraction = 2) BigDecimal vat,
@@ -54,6 +60,15 @@ public record CreateWarehouseProductRequest(
             @NotBlank @Size(max = 100) String nutrientEn,
             @NotBlank @Size(max = 50) String amount
     ) {}
+
+    @AssertTrue
+    public boolean isShelfLifeComplete() {
+        return (shelfLifeValue == null) == (shelfLifeUnit == null || shelfLifeUnit.isBlank());
+    }
+
+    public String shelfLifeUnitOrNull() {
+        return shelfLifeValue == null || shelfLifeUnit == null || shelfLifeUnit.isBlank() ? null : shelfLifeUnit;
+    }
 
     public List<NutritionFact> nutritionFactsOrEmpty() {
         return nutritionFacts == null ? List.of() : nutritionFacts;
