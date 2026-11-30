@@ -223,6 +223,11 @@ public class GenerativeUiService {
             return;
         }
         log.info("AI intent {} → {}", intent.intents(), route);
+        // "Đặt mỗi món yêu thích 1 cái": lấy đúng danh sách yêu thích của khách, không tìm theo tên.
+        if (!"page".equals(input.mode()) && customerId != null && wantsFavoritesOrder(intent, latest)) {
+            favoritesOrder(customerId, intent, latest, locale, sink);
+            return;
+        }
         // "Đặt nhanh X, số lượng N": thêm thẳng vào giỏ (đúng MOQ/bước/tồn) và mở trang giỏ hàng.
         if (!"page".equals(input.mode()) && customerId != null && wantsQuickOrder(intent) && quickOrder(intent, locale, sink)) {
             return;
@@ -680,19 +685,89 @@ public class GenerativeUiService {
         List<WantedItem> wanted = wantedItems(intent);
         if (wanted.isEmpty()) return false;
         boolean en = "en".equals(locale);
+        List<Picked> picked = new ArrayList<>();
+        Set<Object> seen = new java.util.HashSet<>();
+        for (WantedItem item : wanted) {
+            List<Map<String, Object>> found = rows(findProducts(intent, List.of(item.subject()), null, "", locale, 4));
+            Map<String, Object> product = found.stream()
+                    .filter(row -> Boolean.TRUE.equals(row.get("priceAvailable")) && !seen.contains(row.get("productId")))
+                    .findFirst().orElse(null);
+            if (product != null) seen.add(product.get("productId"));
+            picked.add(new Picked(item.subject(), product, item.quantity(), found));
+        }
+        addToCart(picked, en, sink);
+        return true;
+    }
+
+    /** Một dòng đặt nhanh đã chọn sản phẩm (null = không tìm thấy), kèm kết quả tìm kiếm khác để gợi ý thay thế. */
+    private record Picked(String subject, Map<String, Object> product, java.math.BigDecimal quantity,
+            List<Map<String, Object>> found) {
+    }
+
+    private static final Pattern FAVORITES = Pattern.compile(
+            "\\b(yeu thich|ua thich|da luu|tha tim|favou?rites?|wish ?list|saved)\\b");
+    private static final Pattern ORDER_VERB = Pattern.compile(
+            "\\b(dat|mua|them|cho vao gio|bo vao gio|order|buy|add)\\b");
+    private static final Pattern EACH_QUANTITY = Pattern.compile(
+            "\\b(?:moi|each|per)\\b[^0-9]{0,40}?(\\d+)\\b");
+
+    /** "Được yêu thích nhất", "most favorite": món bán chạy chung, không phải danh sách yêu thích của khách. */
+    private static final Pattern POPULAR = Pattern.compile(
+            "\\b(yeu thich nhat|ua thich nhat|duoc \\w+ ?\\w* ?yeu thich|duoc yeu thich|most|popular|best)\\b");
+
+    private static boolean wantsFavoritesOrder(Intent intent, String latest) {
+        String text = normalized(latest);
+        return FAVORITES.matcher(text).find() && !POPULAR.matcher(text).find()
+                && (wantsQuickOrder(intent) || ORDER_VERB.matcher(text).find());
+    }
+
+    /** "Mỗi món 2": số lượng cho từng món; không nói thì dùng số lượng chung (nếu có), còn không thì MOQ. */
+    private static java.math.BigDecimal eachQuantity(Intent intent, String latest) {
+        Matcher each = EACH_QUANTITY.matcher(normalized(latest));
+        if (each.find()) {
+            java.math.BigDecimal value = new java.math.BigDecimal(each.group(1));
+            if (value.signum() > 0) return value;
+        }
+        JsonNode quantity = intent.slots().path("quantity");
+        return quantity.isNumber() && quantity.asDouble() > 0 ? java.math.BigDecimal.valueOf(quantity.asDouble()) : null;
+    }
+
+    private void favoritesOrder(UUID customerId, Intent intent, String latest, String locale, EventSink sink)
+            throws IOException {
+        boolean en = "en".equals(locale);
+        List<Map<String, Object>> favorites = pageData.favoriteProducts(customerId, locale, QUICK_ORDER_MAX_ITEMS);
+        if (favorites.isEmpty()) {
+            sendText(sink, en
+                    ? "You don't have any favorite products yet. Tap the heart on a product to save it, then ask me again."
+                    : "Bạn chưa có sản phẩm yêu thích nào. Bấm biểu tượng trái tim trên sản phẩm để lưu, rồi nhắn lại mình nhé.");
+            return;
+        }
+        java.math.BigDecimal quantity = eachQuantity(intent, latest);
+        List<Picked> picked = favorites.stream()
+                .map(row -> new Picked(String.valueOf(row.get("name")), row, quantity,
+                        List.<Map<String, Object>>of()))
+                .toList();
+        addToCart(picked, en, sink);
+    }
+
+    /** Đưa số lượng về lưới MOQ + bước và tồn thật, báo từng dòng, rồi gửi quick_order để FE thêm vào giỏ. */
+    private void addToCart(List<Picked> picked, boolean en, EventSink sink) throws IOException {
         List<Map<String, Object>> items = new ArrayList<>();
         List<Map<String, Object>> alternatives = new ArrayList<>();
         Set<Object> chosen = new java.util.HashSet<>();
         List<String> lines = new ArrayList<>();
         List<String> problems = new ArrayList<>();
-        for (WantedItem item : wanted) {
-            List<Map<String, Object>> found = rows(findProducts(intent, List.of(item.subject()), null, "", locale, 4));
-            Map<String, Object> product = found.stream()
-                    .filter(row -> Boolean.TRUE.equals(row.get("priceAvailable")) && !chosen.contains(row.get("productId")))
-                    .findFirst().orElse(null);
+        for (Picked item : picked) {
+            Map<String, Object> product = item.product();
+            List<Map<String, Object>> found = item.found();
             if (product == null) {
                 problems.add(en ? "I couldn't find a product for \"" + item.subject() + "\"."
                         : "Mình chưa tìm thấy sản phẩm cho “" + item.subject() + "”.");
+                continue;
+            }
+            if (!Boolean.TRUE.equals(product.get("priceAvailable"))) {
+                problems.add(en ? product.get("name") + " has no price yet, so it can't be ordered."
+                        : product.get("name") + " hiện chưa có giá bán nên chưa đặt được.");
                 continue;
             }
             java.math.BigDecimal moq = decimal(product.get("minOrderQuantity"), java.math.BigDecimal.ONE);
@@ -738,7 +813,7 @@ public class GenerativeUiService {
                     : " Bạn cho mình tên sản phẩm cụ thể hơn nhé.");
         }
         sendText(sink, text.toString());
-        if (items.isEmpty()) return true;
+        if (items.isEmpty()) return;
 
         sink.send(event("CUSTOM", "name", "quick_order", "value", Map.of("items", items, "open", "cart")));
         alternatives.removeIf(row -> chosen.contains(row.get("productId")));
@@ -748,7 +823,6 @@ public class GenerativeUiService {
                     en ? "Prefer another version? Swap in one of these."
                             : "Muốn đổi loại khác? Bạn thêm nhanh một trong mấy món này.");
         }
-        return true;
     }
 
     /** Số lượng hợp lệ gần nhất trên lưới MOQ, MOQ + bước, MOQ + 2 bước… (CEILING: không ít hơn yêu cầu). */
