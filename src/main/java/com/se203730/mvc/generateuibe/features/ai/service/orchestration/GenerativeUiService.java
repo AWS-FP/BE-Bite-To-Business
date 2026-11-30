@@ -21,6 +21,8 @@ import com.se203730.mvc.generateuibe.features.ai.service.context.ShoppingRespons
 import com.se203730.mvc.generateuibe.features.ai.service.context.UiProfileService;
 import com.se203730.mvc.generateuibe.features.ai.service.context.UiProfileService.UiProfile;
 import com.se203730.mvc.generateuibe.features.ai.service.tools.PageDataTool;
+import com.se203730.mvc.generateuibe.features.ai.service.tools.BrandInsightTool;
+import com.se203730.mvc.generateuibe.features.ai.repository.BrandInsightRepository;
 import com.se203730.mvc.generateuibe.features.ai.service.tools.NutritionCriteria;
 import com.se203730.mvc.generateuibe.features.ecommerce.service.ProductKnowledgeService.AttributeQuery;
 import com.se203730.mvc.generateuibe.features.ai.service.tools.ProductSearchTool;
@@ -97,12 +99,14 @@ public class GenerativeUiService {
     private final UserSearchHistoryRepository searches;
     private final AnswerComposer answers;
     private final OrderStatusTool orders;
+    private final BrandInsightTool brandInsight;
 
     public GenerativeUiService(BedrockClient bedrock, AiPromptLibrary library, A2uiValidator validator,
             ProductSearchTool products, PageDataTool pageData, UiProfileService profiles,
             UserProfileRepository customers, UserSearchHistoryRepository searches,
             AiModelRequestRepository modelRequests, ObjectMapper mapper, AnswerComposer answers,
-            OrderStatusTool orders) {
+            OrderStatusTool orders, BrandInsightTool brandInsight) {
+        this.brandInsight = brandInsight;
         this.answers = answers;
         this.orders = orders;
         this.customers = customers;
@@ -201,6 +205,12 @@ public class GenerativeUiService {
             generatePage(intent, latest, state, locale, customerId, personalize, profile, sink);
             return;
         }
+        // "So sánh Vissan với CP": hai thương hiệu → so theo phần hàng cạnh tranh nhau, hoặc nói rõ vì sao không so được.
+        List<BrandInsightRepository.BrandRow> named = brandInsight.mentioned(latest);
+        if (!"page".equals(input.mode()) && named.size() >= 2 && wantsComparison(intent, latest)) {
+            sendText(sink, brandInsight.compare(named.get(0), named.get(1), locale));
+            return;
+        }
         if (intent.intents().contains("COMPARE_PRODUCTS") || "table".equals(slot(intent, "target_view"))) {
             String subject = slot(intent, "product_name");
             if (subject.isBlank() && !intent.slots().path("product_names").isEmpty())
@@ -228,8 +238,15 @@ public class GenerativeUiService {
             favoritesOrder(customerId, intent, latest, locale, sink);
             return;
         }
-        // "Đặt nhanh X, số lượng N": thêm thẳng vào giỏ (đúng MOQ/bước/tồn) và mở trang giỏ hàng.
-        if (!"page".equals(input.mode()) && customerId != null && wantsQuickOrder(intent) && quickOrder(intent, locale, sink)) {
+        // "Đặt tất cả sản phẩm Aquavina": mọi sản phẩm đang bán của thương hiệu được nhắc tên.
+        if (!"page".equals(input.mode()) && customerId != null && wantsBrandOrder(intent, latest, named)) {
+            brandOrder(named, intent, latest, locale, sink);
+            return;
+        }
+        // "Đặt nhanh X, số lượng N" / "đặt hết số lượng hiện có của X": thêm thẳng vào giỏ (đúng MOQ/bước/tồn) rồi mở giỏ.
+        boolean orderAllStock = wantsAllStock(latest) && ORDER_VERB.matcher(normalized(latest)).find();
+        if (!"page".equals(input.mode()) && customerId != null && (wantsQuickOrder(intent) || orderAllStock)
+                && quickOrder(intent, latest, locale, sink)) {
             return;
         }
         if (route == Route.GENERATE_UI) {
@@ -681,8 +698,9 @@ public class GenerativeUiService {
      *
      * @return false nếu câu không nêu được sản phẩm nào (nơi gọi xử lý như bình thường)
      */
-    private boolean quickOrder(Intent intent, String locale, EventSink sink) throws IOException {
+    private boolean quickOrder(Intent intent, String latest, String locale, EventSink sink) throws IOException {
         List<WantedItem> wanted = wantedItems(intent);
+        boolean allStock = wantsAllStock(latest);
         if (wanted.isEmpty()) return false;
         boolean en = "en".equals(locale);
         List<Picked> picked = new ArrayList<>();
@@ -693,7 +711,7 @@ public class GenerativeUiService {
                     .filter(row -> Boolean.TRUE.equals(row.get("priceAvailable")) && !seen.contains(row.get("productId")))
                     .findFirst().orElse(null);
             if (product != null) seen.add(product.get("productId"));
-            picked.add(new Picked(item.subject(), product, item.quantity(), found));
+            picked.add(new Picked(item.subject(), product, item.quantity(), found, allStock));
         }
         addToCart(picked, en, sink);
         return true;
@@ -701,13 +719,61 @@ public class GenerativeUiService {
 
     /** Một dòng đặt nhanh đã chọn sản phẩm (null = không tìm thấy), kèm kết quả tìm kiếm khác để gợi ý thay thế. */
     private record Picked(String subject, Map<String, Object> product, java.math.BigDecimal quantity,
-            List<Map<String, Object>> found) {
+            List<Map<String, Object>> found, boolean allStock) {
+    }
+
+    /** "Đặt hết số lượng hiện có", "lấy toàn bộ hàng còn trong kho", "all available stock". */
+    private static final Pattern ALL_STOCK = Pattern.compile(
+            "\\b(het|toan bo|tat ca)\\b[a-z ]{0,25}?\\b(hien co|con lai|dang co|trong kho|ton kho|kho con)\\b"
+                    + "|\\ball (the )?(available|remaining|in stock|stock)\\b|\\bentire stock\\b");
+    /** "Tất cả sản phẩm (của thương hiệu) X", "hết các món của X", "everything from X". */
+    private static final Pattern ALL_PRODUCTS = Pattern.compile(
+            "\\b(tat ca|het|toan bo|all|every|everything)\\b[a-z ]{0,20}?\\b(san pham|mon|mat hang|loai|hang|products?|items?)\\b"
+                    + "|\\beverything\\b|\\bca (thuong hieu|hang)\\b|\\bwhole brand\\b");
+    private static final int BRAND_ORDER_MAX_ITEMS = 20;
+
+    private static final Pattern COMPARE_CUE = Pattern.compile(
+            "\\b(so sanh|so voi|vs|versus|compare|hay hon|tot hon|ngon hon|ben nao|hang nao|thuong hieu nao|which brand)\\b");
+
+    private static boolean wantsComparison(Intent intent, String latest) {
+        return intent.intents().contains("COMPARE_PRODUCTS") || COMPARE_CUE.matcher(normalized(latest)).find();
+    }
+
+    private static boolean wantsAllStock(String latest) {
+        return ALL_STOCK.matcher(normalized(latest)).find();
+    }
+
+    private boolean wantsBrandOrder(Intent intent, String latest, List<BrandInsightRepository.BrandRow> named) {
+        String text = normalized(latest);
+        return !named.isEmpty() && ALL_PRODUCTS.matcher(text).find()
+                && (wantsQuickOrder(intent) || ORDER_VERB.matcher(text).find());
+    }
+
+    /** "Đặt tất cả sản phẩm Aquavina": mọi sản phẩm đang bán của thương hiệu, mỗi món theo số lượng khách nói hoặc MOQ. */
+    private void brandOrder(List<BrandInsightRepository.BrandRow> named, Intent intent, String latest, String locale,
+            EventSink sink) throws IOException {
+        boolean en = "en".equals(locale);
+        boolean allStock = wantsAllStock(latest);
+        java.math.BigDecimal quantity = allStock ? null : eachQuantity(intent, latest);
+        List<Picked> picked = new ArrayList<>();
+        List<String> empty = new ArrayList<>();
+        for (BrandInsightRepository.BrandRow brand : named) {
+            List<Map<String, Object>> rows = brandInsight.productsOf(brand.id(), locale, BRAND_ORDER_MAX_ITEMS);
+            if (rows.isEmpty()) empty.add(brand.name());
+            rows.forEach(row -> picked.add(new Picked(String.valueOf(row.get("name")), row, quantity, List.of(), allStock)));
+        }
+        if (picked.isEmpty()) {
+            sendText(sink, en ? String.join(", ", empty) + " has no products on sale right now."
+                    : String.join(", ", empty) + " hiện chưa có sản phẩm nào đang bán.");
+            return;
+        }
+        addToCart(picked, en, sink);
     }
 
     private static final Pattern FAVORITES = Pattern.compile(
             "\\b(yeu thich|ua thich|da luu|tha tim|favou?rites?|wish ?list|saved)\\b");
     private static final Pattern ORDER_VERB = Pattern.compile(
-            "\\b(dat|mua|them|cho vao gio|bo vao gio|order|buy|add)\\b");
+            "\\b(dat|mua|them|lay|cho vao gio|bo vao gio|order|buy|add|get)\\b");
     private static final Pattern EACH_QUANTITY = Pattern.compile(
             "\\b(?:moi|each|per)\\b[^0-9]{0,40}?(\\d+)\\b");
 
@@ -742,10 +808,11 @@ public class GenerativeUiService {
                     : "Bạn chưa có sản phẩm yêu thích nào. Bấm biểu tượng trái tim trên sản phẩm để lưu, rồi nhắn lại mình nhé.");
             return;
         }
-        java.math.BigDecimal quantity = eachQuantity(intent, latest);
+        boolean allStock = wantsAllStock(latest);
+        java.math.BigDecimal quantity = allStock ? null : eachQuantity(intent, latest);
         List<Picked> picked = favorites.stream()
                 .map(row -> new Picked(String.valueOf(row.get("name")), row, quantity,
-                        List.<Map<String, Object>>of()))
+                        List.<Map<String, Object>>of(), allStock))
                 .toList();
         addToCart(picked, en, sink);
     }
@@ -783,11 +850,23 @@ public class GenerativeUiService {
             java.math.BigDecimal requested = item.quantity() == null ? moq : item.quantity();
             java.math.BigDecimal quantity = onGrid(requested, moq, step, java.math.RoundingMode.CEILING);
             String note = null;
-            if (quantity.compareTo(stock) > 0) {
+            if (item.allStock()) {
+                // "Đặt hết số lượng hiện có": lấy phần tồn lớn nhất nằm đúng lưới MOQ + bước.
+                quantity = onGrid(stock, moq, step, java.math.RoundingMode.FLOOR);
+                note = en ? "all " + plain(stock) + " " + unit + " currently in stock"
+                        + (quantity.compareTo(stock) < 0 ? ", rounded down to steps of " + plain(step) : "")
+                        : "toàn bộ " + plain(stock) + " " + unit + " đang có trong kho"
+                        + (quantity.compareTo(stock) < 0 ? ", làm tròn xuống theo bước " + plain(step) : "");
+            } else if (quantity.compareTo(stock) > 0) {
                 quantity = onGrid(stock, moq, step, java.math.RoundingMode.FLOOR);
                 note = en ? "only " + plain(quantity) + " left in stock" : "kho chỉ còn đủ " + plain(quantity);
             } else if (item.quantity() == null) {
                 note = en ? "minimum order" : "mức đặt tối thiểu";
+            } else if (requested.compareTo(moq) < 0) {
+                note = en ? "you asked for " + plain(requested) + " but the minimum order is " + plain(moq) + " " + unit
+                        + ", so I added " + plain(quantity)
+                        : "bạn đặt " + plain(requested) + " nhưng sản phẩm này phải đặt tối thiểu " + plain(moq) + " " + unit
+                        + " nên mình đặt " + plain(quantity);
             } else if (quantity.compareTo(requested) != 0) {
                 note = en ? "rounded to the order rule: minimum " + plain(moq) + ", steps of " + plain(step)
                         : "làm tròn theo quy định đặt: tối thiểu " + plain(moq) + ", mỗi bước " + plain(step);
