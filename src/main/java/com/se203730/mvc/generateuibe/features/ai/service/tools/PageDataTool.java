@@ -325,10 +325,19 @@ public class PageDataTool {
         return item;
     }
 
+    /** Sản phẩm yêu thích của chính khách (mới lưu trước), cùng dạng dòng với kết quả tìm kiếm. */
+    public List<Map<String, Object>> favoriteProducts(UUID customerId, String locale, int limit) {
+        return favorites(customerId, "en".equals(locale), limit);
+    }
+
     private List<Map<String, Object>> favorites(UUID customerId, boolean en) {
+        return favorites(customerId, en, LIST_LIMIT);
+    }
+
+    private List<Map<String, Object>> favorites(UUID customerId, boolean en, int limit) {
         List<Map<String, Object>> rows = new ArrayList<>();
         try {
-            for (FavoriteProductResponse favorite : favorites.list(customerId, 0, LIST_LIMIT).content()) {
+            for (FavoriteProductResponse favorite : favorites.list(customerId, 0, limit).content()) {
                 ProductPricingResponse price;
                 try {
                     price = pricing.getPricing(favorite.productId());
