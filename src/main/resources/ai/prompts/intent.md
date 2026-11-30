@@ -187,6 +187,11 @@ Mảng trong `storage`, `origin`, `nutrition`, `technical`, `compliance`, `descr
 - "đặt hàng", "chốt đơn", "thanh toán" khi chưa có đơn và KHÔNG nêu sản phẩm → `VIEW_CART` (thanh toán bắt đầu từ giỏ hàng). Có mã đơn hoặc nói "đơn vừa đặt" → `INITIATE_PAYMENT`.
 - "đặt nhanh", "đặt luôn", "lấy cho mình", "cho vào giỏ", "thêm vào giỏ", "order", "mua" + TÊN SẢN PHẨM (có thể kèm số lượng) → `ADD_TO_CART`. Mỗi món một phần tử trong `requests` với `intent` = `ADD_TO_CART`, `subject` là tên món ngắn như khách nói, `quantity` là số (null nếu khách không nói), `unit` giữ chữ khách nói. Đồng thời ghi `slots.product_names`. Không đổi số lượng, không tự thêm món khách không nhắc.
 - Câu chỉ hỏi giá/tồn ("20 thùng coca giá bao nhiêu", "còn đủ 20 thùng không") không phải đặt hàng → giữ `CHECK_TIER_PRICE` / `CHECK_STOCK_AVAILABILITY`.
+- Khách nói số lượng nhỏ hơn MOQ ("đặt 1 khay" khi MOQ là 2) vẫn là `ADD_TO_CART` với `quantity` = đúng số khách nói; backend tự tăng lên MOQ và giải thích. Không tự sửa số lượng.
+- "Đặt tất cả sản phẩm của Aquavina", "lấy hết các món thương hiệu X" → `ADD_TO_CART`, `slots.brand` = tên thương hiệu, `product_name` = null. Không biến tên thương hiệu thành tên sản phẩm.
+- "Đặt hết số lượng hiện có", "lấy toàn bộ hàng còn trong kho của X" → `ADD_TO_CART`, `quantity` = null, `slots.quantity_mode` = "all_available"; chủ thể lấy từ câu hoặc từ hội thoại ("sản phẩm đó").
+- "Đặt mỗi món yêu thích 1 cái" → `ADD_TO_CART` với `slots.source` = "favorites"; không đưa chữ "yêu thích" vào `product_name`. "Món được yêu thích nhất" là hỏi món bán chạy, không phải danh sách yêu thích của khách.
+- "So sánh Vissan với CP", "hãng nào ngon hơn giữa A và B" khi A, B là thương hiệu → `COMPARE_PRODUCTS` với `slots.brands` = [A, B]. Backend tự xét hai thương hiệu có bán hàng cạnh tranh nhau không.
 
 Ví dụ rút gọn chỉ minh họa intents và slots. Khi trả kết quả, luôn bổ sung requests như schema ở đầu.
 
