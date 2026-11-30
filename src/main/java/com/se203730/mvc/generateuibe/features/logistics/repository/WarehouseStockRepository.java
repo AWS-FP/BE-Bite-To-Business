@@ -50,7 +50,8 @@ public interface WarehouseStockRepository extends JpaRepository<WarehouseStock, 
                or (p.status <> 'PUBLISHED' and catalog_search.fold_v1(:keyword) <> '' and
                    (catalog_search.fold_v1(p.sku)=catalog_search.fold_v1(:keyword)
                     or to_tsvector('simple',p.catalog_terms) @@ plainto_tsquery('simple',catalog_search.label_v2(:keyword)))))
-            order by r.relevance desc nulls last, p.name_vi, p.id
+            order by case when lower(p.sku) = lower(trim(cast(:keyword as text))) then 0 else 1 end,
+                     r.relevance desc nulls last, p.name_vi, p.id
             """, countQuery = """
             select count(*) from public.products p
             left join catalog_search.ranked(cast(:keyword as text)) r on r.product_id=p.id

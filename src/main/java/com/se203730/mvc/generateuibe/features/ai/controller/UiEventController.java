@@ -2,7 +2,13 @@ package com.se203730.mvc.generateuibe.features.ai.controller;
 
 import com.se203730.mvc.generateuibe.common.annotation.CurrentUserUUID;
 import com.se203730.mvc.generateuibe.features.ai.dto.request.UiEventBatchRequest;
+import com.se203730.mvc.generateuibe.common.api.ResponseObject;
+import com.se203730.mvc.generateuibe.features.ai.dto.response.UiProfileStatusResponse;
 import com.se203730.mvc.generateuibe.features.ai.service.UiEventService;
+import com.se203730.mvc.generateuibe.features.ai.service.UiProfileStatusService;
+import org.springframework.http.CacheControl;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -24,9 +30,26 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "AI")
 public class UiEventController {
     private final UiEventService events;
+    private final UiProfileStatusService profileStatus;
 
-    public UiEventController(UiEventService events) {
+    public UiEventController(UiEventService events, UiProfileStatusService profileStatus) {
         this.events = events;
+        this.profileStatus = profileStatus;
+    }
+
+    /**
+     * Hồ sơ thói quen đã đủ để AI tự dựng khối cá nhân hóa ở trang chủ chưa, kèm gợi ý câu hỏi theo thói quen.
+     * Chỉ Customer; FE gọi khi mở trang chủ để quyết định có tự chạy AI hay không (không cần khách gõ prompt).
+     */
+    @GetMapping("/profile")
+    @Operation(summary = "Habit profile status used to auto-generate personalised UI")
+    public ResponseEntity<ResponseObject<UiProfileStatusResponse>> profile(
+            @CurrentUserUUID
+            UUID userId,
+            @RequestParam(defaultValue = "vi")
+            String locale) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(new ResponseObject<>(200, "Success", profileStatus.status(userId, locale)));
     }
 
     @PostMapping

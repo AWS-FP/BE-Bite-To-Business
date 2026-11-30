@@ -26,7 +26,8 @@ public class A2uiValidator {
             "/forYou", "/reorder");
     /** Danh sách không phải sản phẩm và component duy nhất được dùng nó. */
     private static final Map<String, String> OTHER_LISTS = Map.of("/categories", "CategoryGrid", "/home/combos",
-            "ComboList", "/home/banners", "BannerCarousel", "/home/promotions", "PromotionList");
+            "ComboList", "/home/banners", "BannerCarousel", "/home/promotions", "PromotionList",
+            "/orders", "OrderStatusList");
     /** Component chỉ được bind đúng một danh sách sản phẩm riêng. */
     private static final Map<String, String> DEDICATED_PRODUCT_LIST = Map.of("ReorderList", "/reorder");
     private static final Set<String> LIST_PATHS = new HashSet<>();
@@ -35,17 +36,25 @@ public class A2uiValidator {
         LIST_PATHS.addAll(OTHER_LISTS.keySet());
     }
     private static final Pattern BINDABLE = Pattern.compile(
-            "^/(query/(text|sort)|resultCount|products|favorites|categories|recentlyViewed|forYou|reorder"
+            "^/(query/(text|sort)|resultCount|products|favorites|categories|recentlyViewed|forYou|reorder|orders"
                     + "|home/(featured|bestSelling|deepDiscount|topRated|flashSale|combos|banners|promotions))"
                     + "(/\\d{1,2})?$");
     private static final Pattern LIST_INDEX = Pattern.compile(
             "^(/products|/favorites|/recentlyViewed|/forYou|/reorder"
                     + "|/home/(?:featured|bestSelling|deepDiscount|topRated|flashSale))/(\\d+)$");
-    private static final Set<String> PAGE_ONLY = Set.of("PageHeader", "Section");
-    private static final Set<String> PRODUCT_COMPONENTS = Set.of("ProductGrid", "ProductTable", "ProductCarousel", "ProductList", "NutritionTable", "ProductStats", "ProductPriceChart", "ProductCompareCards");
+    private static final Set<String> PAGE_ONLY = Set.of("PageHeader", "Section", "ProductShowcase", "BentoGrid", "ProductMarquee");
+    private static final Set<String> PRODUCT_COMPONENTS = Set.of("ProductGrid", "ProductTable", "ProductCarousel", "ProductList", "NutritionTable", "ProductStats", "ProductPriceChart", "ProductCompareCards", "ProductShowcase", "BentoGrid", "ProductMarquee");
     private static final int CHAT_MAX_COMPONENTS = 25;
     private static final int CHAT_MAX_DEPTH = 6;
     private static final int PAGE_MAX_SECTIONS = 6;
+    /**
+     * Literal phải nghe như lời người bán. Câu giải thích tự nhiên ("Bạn hay mua đồ uống…") được phép; chỉ chặn từ
+     * kỹ thuật/máy móc: AI, hệ thống, thuật toán, dữ liệu hành vi, lượt tương tác, cá nhân hóa, "theo phân tích"…
+     */
+    private static final Pattern SYSTEM_WORDS = Pattern.compile(
+            "(?<![\\p{L}\\d])(AI|A\\.I\\.)(?![\\p{L}\\d])|(?iu)(trí tuệ nhân tạo|trợ lý ảo|hệ thống|tương tác|cá nhân ho[áa]|"
+                    + "thuật toán|dữ liệu (của bạn|người dùng|hành vi)|lịch sử (duyệt|truy cập)|hành vi|theo phân tích|"
+                    + "tự động tạo|được tạo tự động|personali[sz]|algorithm|browsing history|machine learning|generated)");
     private static final Pattern MONEY = Pattern.compile("\\d[\\d.,]*\\s*(đ|vnd|₫|%)", Pattern.CASE_INSENSITIVE);
     private static final Pattern ID = Pattern.compile("^[A-Za-z][A-Za-z0-9_-]{0,63}$");
 
@@ -158,8 +167,14 @@ public class A2uiValidator {
         int headers = 0;
         int sections = 0;
         int highlights = 0;
+        Map<String, Integer> showpieces = new HashMap<>();
         for (JsonNode component : list) {
             String type = component.path("component").asString("");
+            // Khối trưng bày có chuyển động: mỗi loại tối đa 1 lần để trang không rối mắt.
+            if (("ProductShowcase".equals(type) || "ProductMarquee".equals(type))
+                    && showpieces.merge(type, 1, Integer::sum) == 2) {
+                errors.add("Chỉ được 1 " + type + " mỗi trang");
+            }
             if (!page && PAGE_ONLY.contains(type)) {
                 errors.add(type + " chỉ dùng khi dựng cả trang");
             }
@@ -366,6 +381,13 @@ public class A2uiValidator {
         }
     }
 
+    /** Lỗi câu chữ của một literal (rỗng nếu dùng được); dùng để sửa đúng câu vi phạm thay vì dựng lại cả trang. */
+    public List<String> textProblems(String text) {
+        List<String> errors = new ArrayList<>();
+        checkText("text", text, errors);
+        return errors;
+    }
+
     /** Literal do model viết: giới hạn độ dài, cấm số tiền/% (phải bind data model) và cấm thẻ HTML. */
     private void checkText(String where, String text, List<String> errors) {
         if (ShoppingResponsePolicy.containsCode(text)) {
@@ -376,6 +398,9 @@ public class A2uiValidator {
         }
         if (MONEY.matcher(text).find()) {
             errors.add(where + " không được ghi số tiền hoặc % vào literal");
+        }
+        if (SYSTEM_WORDS.matcher(text).find()) {
+            errors.add(where + " dùng từ kỹ thuật (AI, hệ thống, tương tác, cá nhân hóa…); viết tự nhiên như lời người bán");
         }
         if (text.contains("<") && text.contains(">")) {
             errors.add(where + " không được chứa HTML");

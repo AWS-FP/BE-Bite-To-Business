@@ -21,13 +21,29 @@ public class ExecutiveMarketingService {
     private final EcommerceExecutiveRepository db;
 
     @Transactional(readOnly = true)
-    public EcommercePageResponse<Map<String,Object>> coupons(int page,int size) {
-        return db.page("select c.id,c.code,c.discount_type,c.discount_value,c.min_order_amount," +
+    public EcommercePageResponse<Map<String,Object>> coupons(String q,String status,int page,int size) {
+        String query=q==null ? "" : q.strip();
+        if(query.length()>100) throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        var params=new MapSqlParameterSource();
+        if(status!=null && !status.isBlank() && !Set.of("ACTIVE","INACTIVE").contains(status))
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        String where=" where 1=1";
+        if(!query.isEmpty()) {
+            params.addValue("q",query);
+            where+=" and catalog_search.fold_v1(:q) <> '' and (strpos(" +
+                "catalog_search.fold_v1(concat_ws(' ',c.code,c.name_vi,c.name_en)),catalog_search.fold_v1(:q)) > 0" +
+                " or replace(catalog_search.fold_v1(c.code),' ','')=replace(catalog_search.fold_v1(:q),' ',''))";
+        }
+        if(status!=null && !status.isBlank()) {
+            where += " and c.is_active=:active";
+            params.addValue("active","ACTIVE".equals(status));
+        }
+        return db.page("select c.id,c.code,c.name_vi,c.name_en,c.discount_type,c.discount_value,c.min_order_amount," +
                 "c.max_discount_amount,c.starts_at,c.ends_at,c.usage_limit,c.usage_limit_per_user," +
                 "c.is_active,c.applies_to,c.product_scope,c.created_by,c.created_at,c.updated_at," +
                 "(select count(*) from public.orders o where (o.coupon_id=c.id or o.shipping_coupon_id=c.id) " +
-                "and o.status<>'CANCELLED') as used_count from public.coupons c order by c.created_at desc,c.id",
-            "select count(*) from public.coupons",new MapSqlParameterSource(),page,size);
+                "and o.status<>'CANCELLED') as used_count from public.coupons c"+where+" order by c.created_at desc,c.id",
+            "select count(*) from public.coupons c"+where,params,page,size);
     }
     @Transactional(readOnly=true)
     public Map<String,Object> coupon(UUID id) {
@@ -115,14 +131,24 @@ public class ExecutiveMarketingService {
 
     @Transactional(readOnly=true)
     public EcommercePageResponse<Map<String,Object>> promotions(String status,String q,int page,int size) {
-        if (status!=null && !Set.of("DRAFT","PUBLISHED","DISABLED","ARCHIVED").contains(status))
+        if (status!=null && !Set.of("DRAFT","PUBLISHED","DISABLED","ARCHIVED","EXPIRED").contains(status))
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         String query=q==null ? "" : q.strip();
         if (query.length()>100) throw new BusinessException(ErrorCode.INVALID_REQUEST);
         var p = new MapSqlParameterSource("status",status)
             .addValue("search", query.isEmpty()?"%%":"%"+EcommerceExecutiveRepository.find(query,100)+"%");
         String where = " where 1=1";
-        if(status!=null) where += " and p.status=:status";
+        // Match the display lifecycle: only previously published campaigns can expire.
+        String expired = "(p.published_at is not null and p.status in ('PUBLISHED','DISABLED') " +
+            "and p.ends_at <= CURRENT_TIMESTAMP)";
+        if ("EXPIRED".equals(status)) {
+            where += " and " + expired;
+        } else if (status != null) {
+            where += " and p.status=:status";
+            if (Set.of("PUBLISHED","DISABLED").contains(status)) {
+                where += " and not " + expired;
+            }
+        }
         if(!query.isEmpty()) where += " and (p.name_vi ILIKE :search ESCAPE '\\' " +
             "or p.name_en ILIKE :search ESCAPE '\\')";
         return db.page("select p.id,p.name_vi,p.name_en,p.content_vi,p.content_en,p.status," +
@@ -136,20 +162,25 @@ public class ExecutiveMarketingService {
                 "(ends_at<=CURRENT_TIMESTAMP) as expired,promotion_type,image_url,created_by,published_at,created_at,updated_at from public.promotions where id=:id",
             new MapSqlParameterSource("id",id));
     }
-    /** Delete only campaigns never published, preserving customers' historical promotions. */
+    /** Delete drafts and expired campaigns; retain the existing unpublished archive rule. */
     @Transactional
     public void deletePromotion(UUID id) {
         var params=new MapSqlParameterSource("id",id);
-        var campaign=db.one("select status,published_at from public.promotions " +
-            "where id=:id for update",params);
-        if (!Set.of("DRAFT","ARCHIVED").contains(campaign.get("status")) ||
-            campaign.get("publishedAt")!=null) throw new BusinessException(ErrorCode.CONFLICT);
-        Boolean hasHistory=db.queryForObject("select exists(select 1 from " +
-            "public.promotion_email_deliveries where promotion_id=:id)",params,Boolean.class);
-        if(Boolean.TRUE.equals(hasHistory)) throw new BusinessException(ErrorCode.CONFLICT);
-        // promotion_products is the only product link (V41) and is ON DELETE CASCADE.
-        int deleted=db.update("delete from public.promotions where id=:id " +
-            "and published_at is null and status in ('DRAFT','ARCHIVED')",params);
+        // Use the same server-clock lifecycle as promotions() and the frontend badge.
+        String deletable = "(p.status='DRAFT' or " +
+            "(p.published_at is not null and p.status in ('PUBLISHED','DISABLED') " +
+            "and p.ends_at <= CURRENT_TIMESTAMP) or " +
+            "(p.status='ARCHIVED' and p.published_at is null and not exists " +
+            "(select 1 from public.promotion_email_deliveries d where d.promotion_id=p.id)))";
+        var campaign=db.one("select " + deletable + " as deletable from public.promotions p " +
+            "where p.id=:id for update",params);
+        if (!Boolean.TRUE.equals(campaign.get("deletable"))) throw new BusinessException(ErrorCode.CONFLICT);
+        // Older/shared databases can still contain the nullable legacy product link.
+        // Clear only references to this locked, deletable campaign before deleting it.
+        // The legacy FK uses ON DELETE RESTRICT; the junction and email FKs cascade.
+        db.update("update public.products set promotion_id=null where promotion_id=:id",params);
+        // Product sale prices are not changed by this operation.
+        int deleted=db.update("delete from public.promotions p where p.id=:id and " + deletable,params);
         if(deleted!=1) throw new BusinessException(ErrorCode.CONFLICT);
     }
 

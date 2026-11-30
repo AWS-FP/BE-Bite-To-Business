@@ -10,5 +10,5 @@ public record ClaimedPackageResponse(UUID packageId, String packageNumber, Strin
                                      String address, String recipientName,
                                      String recipientPhone, String note, String city,
                                      BigDecimal latitude, BigDecimal longitude, Instant claimedAt,
-                                     boolean cancelled, Instant deliveredAt) {
+                                     boolean cancelled, Instant deliveredAt, String customerName) {
 }

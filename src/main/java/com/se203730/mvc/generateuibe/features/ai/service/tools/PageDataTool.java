@@ -54,11 +54,19 @@ public class PageDataTool {
             String query, String sort, Map<UUID, String> productNames) {
     }
 
+    /**
+     * Kết quả khôi phục: dữ liệu theo ngôn ngữ mới và, với mỗi danh sách, vị trí cũ của các phần tử còn lại
+     * (kept.get(path).get(i) = chỉ số cũ của phần tử mới thứ i) để sửa các binding /path/N trong bố cục.
+     */
+    public record Relocalized(PageData data, Map<String, List<Integer>> kept) {
+    }
+
     /** Keep the exact selected IDs/order when changing language; never rerun recommendation selection. */
-    public PageData relocalize(Map<String, List<String>> selected, String locale, String query) {
+    public Relocalized relocalize(Map<String, List<String>> selected, String locale, String query) {
         Map<String, Object> model = new LinkedHashMap<>();
         Map<String, Integer> counts = new LinkedHashMap<>();
         Map<String, Object> publicPage = null;
+        Map<String, List<Integer>> kept = new LinkedHashMap<>();
         for (var entry : selected.entrySet()) {
             String path = entry.getKey();
             List<?> rows;
@@ -72,11 +80,26 @@ public class PageDataTool {
                 for (String segment : path.substring(1).split("/")) source = ((Map<?, ?>) source).get(segment);
                 Map<String, Object> byId = new LinkedHashMap<>();
                 if (source instanceof List<?> list) for (Object value : list) {
-                    if (value instanceof Map<?, ?> row) byId.put(String.valueOf(row.containsKey("id") ? row.get("id") : row.get("code")), value);
+                    if (value instanceof Map<?, ?> row) {
+                        // FE lưu productId (combo) hoặc id/code; nhận cả ba để khôi phục không lệch.
+                        for (String key : List.of("productId", "id", "code"))
+                            if (row.get(key) != null) byId.putIfAbsent(String.valueOf(row.get(key)), value);
+                    }
                 }
                 rows = entry.getValue().stream().filter(byId::containsKey).map(byId::get).toList();
             }
-            if (rows.size() != entry.getValue().size()) throw new IllegalArgumentException("Selected product is no longer available");
+            // Sản phẩm ngừng bán/bị gỡ: chỉ bỏ phần tử đó, giữ thứ tự còn lại; bố cục được sửa binding ở nơi gọi.
+            List<Integer> keptIndexes = new ArrayList<>();
+            List<Object> keptRows = new ArrayList<>();
+            for (int i = 0; i < entry.getValue().size(); i++) {
+                Object row = rowFor(rows, entry.getValue().get(i));
+                if (row != null) {
+                    keptIndexes.add(i);
+                    keptRows.add(row);
+                }
+            }
+            rows = keptRows;
+            kept.put(path, keptIndexes);
             counts.put(path, rows.size());
             if (path.startsWith("/home/")) {
                 @SuppressWarnings("unchecked")
@@ -87,7 +110,18 @@ public class PageDataTool {
         model.putIfAbsent("products", List.of());
         model.put("query", Map.of("text", query, "sort", "relevance"));
         model.put("resultCount", counts.getOrDefault("/products", 0));
-        return new PageData(model, Map.of(), counts, query, "relevance", Map.of());
+        return new Relocalized(new PageData(model, Map.of(), counts, query, "relevance", Map.of()), kept);
+    }
+
+    /** Dòng ứng với id đã lưu (productId, id hoặc code), hoặc null nếu không còn. */
+    private static Object rowFor(List<?> rows, String id) {
+        for (Object value : rows) {
+            if (value instanceof Map<?, ?> row) {
+                for (String key : List.of("productId", "id", "code"))
+                    if (row.get(key) != null && id.equals(String.valueOf(row.get(key)))) return value;
+            }
+        }
+        return null;
     }
 
     /**
@@ -291,10 +325,19 @@ public class PageDataTool {
         return item;
     }
 
+    /** Sản phẩm yêu thích của chính khách (mới lưu trước), cùng dạng dòng với kết quả tìm kiếm. */
+    public List<Map<String, Object>> favoriteProducts(UUID customerId, String locale, int limit) {
+        return favorites(customerId, "en".equals(locale), limit);
+    }
+
     private List<Map<String, Object>> favorites(UUID customerId, boolean en) {
+        return favorites(customerId, en, LIST_LIMIT);
+    }
+
+    private List<Map<String, Object>> favorites(UUID customerId, boolean en, int limit) {
         List<Map<String, Object>> rows = new ArrayList<>();
         try {
-            for (FavoriteProductResponse favorite : favorites.list(customerId, 0, LIST_LIMIT).content()) {
+            for (FavoriteProductResponse favorite : favorites.list(customerId, 0, limit).content()) {
                 ProductPricingResponse price;
                 try {
                     price = pricing.getPricing(favorite.productId());

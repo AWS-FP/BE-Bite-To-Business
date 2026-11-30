@@ -45,6 +45,9 @@ public class ExecutiveCatalogSearchRepository {
                     OR catalog_search.fold_v1(p.name_en) = d.q) THEN 125
                 WHEN d.q <> '' AND to_tsvector('simple',p.catalog_terms)
                     @@ plainto_tsquery('simple',catalog_search.label_v2(:term)) THEN 90
+                WHEN lower(trim(:term)) ~ '^[a-z0-9 ,./×*_-]+$'
+                    AND catalog_search.english_terms(p.name_en,p.package_spec_en,p.unit_code)
+                        @@ plainto_tsquery('english',catalog_search.label_v2(:term)) THEN 85
                 WHEN d.q <> '' AND (d.brand_key = d.q OR d.category_key = d.q) THEN 60
                 ELSE 0
             END AS relevance
@@ -66,6 +69,8 @@ public class ExecutiveCatalogSearchRepository {
             SELECT p.id,p.sku,p.name_vi,p.name_en,p.brand_id,p.category_id,p.status,p.unit_code,
                    p.image_url,p.vat_rate,p.min_order_quantity,p.quantity_step,p.origin,
                    p.package_spec_vi,p.package_spec_en,p.description_vi,p.description_en,
+            """ + EcommerceProductStorage.COLUMNS + """
+            ,
                    p.created_at,p.updated_at,pp.list_price,pp.sale_price,pp.sale_discount_percent
             """;
         return db.page(select + from + " ORDER BY relevance.relevance DESC, p.id ASC",
