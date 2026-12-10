@@ -64,7 +64,9 @@
       "/categories",
       "/home/combos",
       "/home/banners",
-      "/home/promotions"
+      "/home/promotions",
+      "/form/<tên>",
+      "/<productList>/{index}/<trường số: listPrice|salePrice|minOrderQuantity|quantityStep|availableQuantity|averageRating|reviewCount|saleEndsAt|lastQuantity> (chỉ làm tham số hàm)"
     ],
     "productShape": {
       "productId": "UUID",
@@ -131,6 +133,9 @@
     "Card": "Khung bao một child.",
     "Divider": "Đường phân cách.",
     "Button": "Nút; child là id của Text; action chỉ trong danh sách actions.",
+    "TextField": "Ô nhập một dòng; chỉ dùng khi cần khách gõ thông tin để làm tiếp (vd số lượng muốn mua). value bắt buộc bind {path:'/form/<tên>'}. variant number cho số lượng. Thêm checks (required, hoặc regex ^[1-9][0-9]{0,4}$ cho số lượng; không dùng numeric vì ô nhập ghi chuỗi) kèm câu nhắc ngắn.",
+    "ChoicePicker": "Cho khách chọn 1 hoặc nhiều mục (vd quy cách, khẩu vị) khi có 2–8 lựa chọn rõ ràng. options là mảng {label, value}; value bind {path:'/form/<tên>'}. Chỉ hỏi để tìm/đặt; không dựng bước thanh toán.",
+    "CheckBox": "Một ô tick có/không (vd \"Chỉ hàng còn sẵn\"). value bind {path:'/form/<tên>'}.",
     "PageHeader": "[page] Đầu trang: title theo mục đích người dùng, subtitle ngắn giới thiệu nội dung trang như lời cửa hàng (không giải thích cách trang được sắp xếp). Đặt đầu tiên, tối đa 1.",
     "Section": "[page] Một khối nội dung có tiêu đề; child là một component (bọc nhiều phần tử trong Column). variant plain|card|highlight (highlight tối đa 1).",
     "ProductGrid": "Lưới thẻ sản phẩm từ một danh sách sản phẩm; columns 2|3|4; density; showPriceTiers; showAddToCart.",
@@ -171,5 +176,6 @@
     "onValidationError": "Thử lại tối đa 1 lần kèm danh sách lỗi; sau đó dùng bố cục mặc định.",
     "defaultChatLayout": "Column → Text(tiêu đề) + ProductGrid(/products)",
     "defaultPageLayout": "Column → PageHeader + Section(ProductGrid /products nếu có) + Section(ProductCarousel /home/bestSelling) + Section(CategoryGrid /categories)"
-  }
+  },
+  "functions": "Dùng {call, args} ở chỗ cần chuỗi/số/boolean. formatCurrency chỉ nhận value bind giá trong data model, currency luôn là VND, decimals luôn là 0; không tự ghi số tiền. formatNumber/formatDate/pluralize để hiển thị số, ngày, số nhiều. required/regex/length/email và and/or/not dùng trong checks của TextField/ChoicePicker/CheckBox/Button: khi điều kiện sai, nút bị khóa và hiện message. Button gửi giá trị khách nhập bằng context bind /form (vd add_to_cart.quantity = {path:'/form/quantity'})."
 }

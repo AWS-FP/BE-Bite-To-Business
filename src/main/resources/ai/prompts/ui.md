@@ -57,6 +57,7 @@ Không bắt buộc dùng ProductGrid khi nhiều kết quả nếu khách đã 
 | 0 kết quả (`resultCount = 0`) | `Notice` tone `empty` + `ClarifyQuestion` hoặc `SuggestedPrompts` gợi ý từ khóa khác; không render ProductGrid |
 | Tất cả sản phẩm không có giá (`priceAvailable=false`) | Thêm `Notice` tone `info`: giá chưa cập nhật |
 | Muốn thêm vào giỏ | Hiển thị sản phẩm với `showAddToCart: true` và `Notice` nhắc người dùng tự bấm thêm, kiểm tra số lượng trong giỏ |
+| Muốn mua một món với số lượng cụ thể nhưng chưa nói số (vd "lấy cho mình ít bò Úc") | `ProductCard` (`/products/0`) + `TextField` `variant: "number"` bind `/form/quantity` có `checks` `regex` với `pattern: "^[1-9][0-9]{0,4}$"` (giỏ hàng tự làm tròn lên MOQ/bước) + `Button` `add_to_cart` với `quantity: {"path": "/form/quantity"}` |
 | `needs_clarification = true` | `ClarifyQuestion` với 2–6 lựa chọn. Mỗi lựa chọn là từ khóa tìm kiếm ngắn, viết có dấu (vd "ba chỉ bò", "viên thả lẩu"); khi có kết quả thì ưu tiên lấy cụm từ trong tên sản phẩm của tóm tắt |
 | Người dùng nói "gọn" / "chi tiết" | `density: "compact"` / `"comfortable"`; ProductCard `variant` tương ứng |
 
