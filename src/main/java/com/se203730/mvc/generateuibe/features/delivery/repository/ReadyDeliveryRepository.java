@@ -21,9 +21,7 @@ public interface ReadyDeliveryRepository extends JpaRepository<Order, UUID> {
                     and pay.currency = 'VND' and pay.amount = o.total_amount)
               and exists (select 1 from public.order_packages p where p.order_id = o.id
                     and p.cancelled_at is null and p.delivery_date = (now() at time zone 'Asia/Ho_Chi_Minh')::date
-                    and not exists (select 1 from public.delivery_package_claims c where c.package_id = p.id)
-                    and not exists (select 1 from public.package_refunds r where r.order_package_id = p.id
-                        and r.status in ('REQUESTED', 'APPROVED', 'PROCESSING')))
+                    and not exists (select 1 from public.delivery_package_claims c where c.package_id = p.id))
             order by o.created_at, o.id
             """, countQuery = """
             select count(*) from public.orders o
@@ -33,9 +31,7 @@ public interface ReadyDeliveryRepository extends JpaRepository<Order, UUID> {
                     and pay.currency = 'VND' and pay.amount = o.total_amount)
               and exists (select 1 from public.order_packages p where p.order_id = o.id
                     and p.cancelled_at is null and p.delivery_date = (now() at time zone 'Asia/Ho_Chi_Minh')::date
-                    and not exists (select 1 from public.delivery_package_claims c where c.package_id = p.id)
-                    and not exists (select 1 from public.package_refunds r where r.order_package_id = p.id
-                        and r.status in ('REQUESTED', 'APPROVED', 'PROCESSING')))
+                    and not exists (select 1 from public.delivery_package_claims c where c.package_id = p.id))
             """, nativeQuery = true)
     Page<Order> findReadyOrders(Pageable pageable);
 
@@ -43,8 +39,6 @@ public interface ReadyDeliveryRepository extends JpaRepository<Order, UUID> {
             select p from OrderPackage p where p.orderId in :orderIds and p.cancelledAt is null
             and p.deliveryDate = :today
             and not exists (select c.packageId from DeliveryPackageClaim c where c.packageId = p.id)
-            and not exists (select r.id from PackageRefund r where r.orderPackageId = p.id
-                and r.status in ('REQUESTED', 'APPROVED', 'PROCESSING'))
             order by p.orderId, p.deliveryDate, p.id
             """)
     List<OrderPackage> findReadyPackages(@Param("orderIds") Collection<UUID> orderIds,

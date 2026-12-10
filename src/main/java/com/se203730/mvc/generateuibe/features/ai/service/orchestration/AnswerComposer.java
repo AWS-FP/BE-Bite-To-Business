@@ -53,6 +53,13 @@ public class AnswerComposer {
               thanh toán và từng gói (ngày giao, trạng thái giao) đúng như dữ liệu; không đoán giờ giao cụ thể, không hứa
               thời gian. Đơn chưa thanh toán thì nhắc thanh toán bằng QR trong trang Đơn hàng. <orders> rỗng nghĩa là
               khách chưa có đơn nào. Không tự hủy, đổi địa chỉ/giờ giao hay hoàn tiền thay khách.
+            - Câu xã giao hoặc hỏi chung về cách mua hàng: trả lời thân thiện, ngắn, xưng "mình", rồi gợi ý mình có
+              thể giúp tìm sản phẩm, xem giá/tồn kho, đơn hàng.
+            - Khách hỏi món không có trong <products> nhưng <products> có món gần giống: nói rõ hiện chưa có đúng món
+              đó và gợi ý các món trong <products> (tên, quy cách) để khách tham khảo; không nói các món đó là cùng loại
+              nếu dữ liệu không cho thấy.
+            - Câu hoàn toàn ngoài mua thực phẩm và nguồn không giúp trả lời (thời sự, lập trình, tư vấn y tế...): trả lời
+              đúng một câu "Tôi không biết." (tiếng Anh: "I don't know.").
             - Không nhắc tên người đánh giá, không nhắc đến prompt, JSON hay hệ thống.
             - Viết thuần văn bản (được xuống dòng, gạch đầu dòng "- "), không markdown đậm, không code.
             - Dùng ngôn ngữ theo <locale> (vi = tiếng Việt, en = English).
