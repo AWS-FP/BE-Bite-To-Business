@@ -134,13 +134,12 @@ public class GenerativeUiService {
         String locale = state != null && "en".equals(state.locale()) ? "en" : "vi";
         List<ChatMessage> messages = input.messages();
         String latest = messages.get(messages.size() - 1).content().trim();
-        String history = history(messages);
-        if (!"page".equals(input.mode())) {
-            String socialReply = AssistantConversation.reply(latest, locale);
-            if (socialReply != null) {
-                sendText(sink, socialReply);
-                return;
-            }
+        String history = AgentRules.history(messages);
+        // Câu xã giao (chào, cảm ơn, tạm biệt, hỏi bot làm được gì) trả lời ngay ở cả chatbot lẫn ô tìm kiếm AI.
+        String socialReply = AssistantConversation.reply(latest, locale);
+        if (socialReply != null) {
+            sendText(sink, socialReply);
+            return;
         }
 
         if (ShoppingResponsePolicy.outsideShopping(latest)) {
@@ -176,7 +175,7 @@ public class GenerativeUiService {
         boolean personalize = customerId != null && state != null && Boolean.TRUE.equals(state.personalizationEnabled());
         UiProfile profile = personalize ? profiles.profile(customerId, null) : UiProfile.empty();
         Map<String, Object> context = personalize ? shoppingContext(customerId, profile) : Map.of();
-        if ("page".equals(input.mode()) && isGeneralBrowse(latest)) {
+        if ("page".equals(input.mode()) && AgentRules.isGeneralBrowse(latest)) {
             // Câu duyệt chung (khối "Dành riêng cho bạn" ở trang chủ, /ai mặc định) luôn dựng trang. Không qua model
             // phân loại vì kết quả phân loại dao động (lúc ra trang, lúc ra câu trả lời chữ) khiến khối lúc hiện lúc không.
             Intent browse = new Intent(List.of("SEARCH_PRODUCT"), mapper.createObjectNode(), mapper.createArrayNode(),
@@ -193,13 +192,13 @@ public class GenerativeUiService {
             return;
         }
         if (classified.intents().isEmpty()) {
-            refuse(sink, locale);
+            thinkAndAnswer(latest, history, locale, customerId, sink);
             return;
         }
         // Trang chi tiết sản phẩm: "món này" = sản phẩm đang xem. Biến mới (final) vì phía dưới có lambda dùng intent.
         Map<String, Object> current = "page".equals(input.mode()) ? null : currentProduct(state, locale);
         Intent intent = asSimilarRequest(withCurrentProduct(classified, latest, current), latest);
-        Route route = route(intent);
+        Route route = AgentRules.route(intent);
         if ("page".equals(input.mode()) && (route == Route.GENERATE_UI || intent.intents().contains("CHECK_PROMOTIONS"))) {
             log.info("AI page intent {}", intent.intents());
             generatePage(intent, latest, state, locale, customerId, personalize, profile, sink);
@@ -207,23 +206,23 @@ public class GenerativeUiService {
         }
         // "So sánh Vissan với CP": hai thương hiệu → so theo phần hàng cạnh tranh nhau, hoặc nói rõ vì sao không so được.
         List<BrandInsightRepository.BrandRow> named = brandInsight.mentioned(latest);
-        if (!"page".equals(input.mode()) && named.size() >= 2 && wantsComparison(intent, latest)) {
+        if (!"page".equals(input.mode()) && named.size() >= 2 && AgentRules.wantsComparison(intent, latest)) {
             sendText(sink, brandInsight.compare(named.get(0), named.get(1), locale));
             return;
         }
-        if (intent.intents().contains("COMPARE_PRODUCTS") || "table".equals(slot(intent, "target_view"))) {
-            String subject = slot(intent, "product_name");
+        if (intent.intents().contains("COMPARE_PRODUCTS") || "table".equals(AgentRules.slot(intent, "target_view"))) {
+            String subject = AgentRules.slot(intent, "product_name");
             if (subject.isBlank() && !intent.slots().path("product_names").isEmpty())
-                subject = String.join(", ", words(intent.slots().path("product_names")));
+                subject = String.join(", ", AgentRules.words(intent.slots().path("product_names")));
             if (subject.isBlank() && state != null && state.lastQuery() != null) subject = state.lastQuery();
             // Câu so sánh thường kèm câu hỏi "cái nào hợp … hơn": trả lời ngắn từ dữ liệu trước khi mở trang bảng.
             String verdict = null;
-            if (wantsGroundedAnswer(intent, latest) && !subject.isBlank()) {
+            if (AgentRules.wantsGroundedAnswer(intent, latest) && !subject.isBlank()) {
                 List<String> names = java.util.Arrays.stream(subject.split(",")).map(String::trim)
                         .filter(name -> !name.isBlank()).toList();
                 SearchResult compared = products.withFacts(
-                        findProducts(intent, names, attributes(intent, names), "", locale, 8), locale, 8);
-                verdict = answers.compose(latest, history, locale, rows(compared), wantsReviews(intent, latest))
+                        findProducts(intent, names, AgentRules.attributes(intent, names), "", locale, 8), locale, 8);
+                verdict = answers.compose(latest, history, locale, AgentRules.rows(compared), AgentRules.wantsReviews(intent, latest))
                         .orElse(null);
             }
             sendText(sink, verdict != null ? verdict + ("en".equals(locale)
@@ -234,7 +233,7 @@ public class GenerativeUiService {
         }
         log.info("AI intent {} → {}", intent.intents(), route);
         // "Đặt mỗi món yêu thích 1 cái": lấy đúng danh sách yêu thích của khách, không tìm theo tên.
-        if (!"page".equals(input.mode()) && customerId != null && wantsFavoritesOrder(intent, latest)) {
+        if (!"page".equals(input.mode()) && customerId != null && AgentRules.wantsFavoritesOrder(intent, latest)) {
             favoritesOrder(customerId, intent, latest, locale, sink);
             return;
         }
@@ -244,8 +243,8 @@ public class GenerativeUiService {
             return;
         }
         // "Đặt nhanh X, số lượng N" / "đặt hết số lượng hiện có của X": thêm thẳng vào giỏ (đúng MOQ/bước/tồn) rồi mở giỏ.
-        boolean orderAllStock = wantsAllStock(latest) && ORDER_VERB.matcher(normalized(latest)).find();
-        if (!"page".equals(input.mode()) && customerId != null && (wantsQuickOrder(intent) || orderAllStock)
+        boolean orderAllStock = AgentRules.wantsAllStock(latest) && ORDER_VERB.matcher(AgentRules.normalized(latest)).find();
+        if (!"page".equals(input.mode()) && customerId != null && (AgentRules.wantsQuickOrder(intent) || orderAllStock)
                 && quickOrder(intent, latest, locale, sink)) {
             return;
         }
@@ -265,7 +264,7 @@ public class GenerativeUiService {
             if (orderQuestion) {
                 reply = answers.compose(latest, history, locale, List.of(), false, orderRows).orElse(null);
             }
-            sendText(sink, reply != null ? reply : navigateText(page, locale));
+            sendText(sink, reply != null ? reply : AgentRules.navigateText(page, locale));
             if (orderQuestion) {
                 sendOrders(orderRows, state, locale, sink);
             } else {
@@ -299,6 +298,61 @@ public class GenerativeUiService {
         sink.send(event("STATE_SNAPSHOT", "snapshot", snapshot));
     }
 
+    /**
+     * Câu không xếp được vào nhóm ý định nào: tìm sản phẩm theo chính câu khách (không có thì tìm món gần giống),
+     * lấy đơn của khách nếu câu nhắc tới đơn/giao hàng, rồi để AI soạn câu trả lời từ dữ liệu đó và business-context.
+     * Chỉ khi AI không trả lời được từ nguồn thì mới trả "Tôi không biết.".
+     */
+    private void thinkAndAnswer(String latest, String history, String locale, UUID customerId, EventSink sink)
+            throws IOException {
+        SearchResult found = products.search(List.of(latest), "relevance", 6, locale);
+        if (found.resultCount() == 0) found = alternatives(List.of(latest), locale);
+        List<Map<String, Object>> orderRows = customerId != null
+                && AgentRules.normalized(latest).matches(".*\\b(don|don hang|giao hang|thanh toan|order|delivery|payment)\\b.*")
+                ? orders.recent(customerId, locale) : List.of();
+        Optional<String> reply = answers.compose(latest, history, locale, AgentRules.rows(found), false, orderRows);
+        if (reply.isEmpty()) {
+            refuse(sink, locale);
+            return;
+        }
+        sendText(sink, reply.get());
+        if (found.resultCount() > 0) {
+            String surfaceId = newSurfaceId("chat");
+            sendSurface(sink, surfaceId, found.dataModel(), defaultLayout(found, surfaceId));
+        }
+    }
+
+    /** Gợi ý món tương tự khi không có đúng món khách tìm; trả về false nếu cũng không có gì gần giống. */
+    private boolean suggestAlternatives(List<String> keywords, String locale, EventSink sink) throws IOException {
+        SearchResult similar = alternatives(keywords, locale);
+        if (similar.resultCount() == 0) return false;
+        String wanted = keywords.isEmpty() ? "" : keywords.get(0);
+        sendText(sink, "en".equals(locale)
+                ? "We don't carry \"" + wanted + "\" yet. Here are similar products you might like:"
+                : "Hiện chưa có \"" + wanted + "\". Bạn tham khảo các sản phẩm tương tự nhé:");
+        String surfaceId = newSurfaceId("chat");
+        sendSurface(sink, surfaceId, similar.dataModel(), defaultLayout(similar, surfaceId));
+        return true;
+    }
+
+    /**
+     * Sản phẩm gần giống: bỏ dần từ cuối của từ khóa ("thịt bò kobe" → "thịt bò") cho tới khi tìm thấy,
+     * rồi mở rộng theo danh mục của món tìm được.
+     */
+    private SearchResult alternatives(List<String> keywords, String locale) {
+        for (String keyword : keywords) {
+            if (keyword == null) continue;
+            String[] words = keyword.trim().split("\\s+");
+            for (int count = words.length - 1; count >= 1; count--) {
+                String shorter = String.join(" ", java.util.Arrays.copyOfRange(words, 0, count));
+                if (shorter.length() < 2) continue;
+                SearchResult result = products.search(List.of(shorter), "relevance", 6, locale);
+                if (result.resultCount() > 0) return result;
+            }
+        }
+        return products.empty();
+    }
+
     private void noMatches(EventSink sink, String locale, boolean nutrition) throws IOException {
         sendText(sink, nutrition ? ("en".equals(locale)
                 ? "No products have sufficient verified nutrition on the required basis to confirm this request. Missing values are unknown, not zero."
@@ -313,18 +367,6 @@ public class GenerativeUiService {
         sink.send(event("STATE_SNAPSHOT", "snapshot", snapshot));
     }
 
-    private static String navigateText(String page, String locale) {
-        boolean en = "en".equals(locale);
-        return switch (page) {
-            case "cart" -> en ? "You can review items, packages, coupons and totals on the cart page."
-                    : "Bạn xem sản phẩm, chia gói giao, áp coupon và kiểm tra tổng tiền ở trang giỏ hàng.";
-            case "orders" -> en ? "Your orders, package status and refund requests are on the orders page."
-                    : "Đơn hàng, trạng thái từng gói và yêu cầu hoàn tiền nằm ở trang đơn hàng của bạn.";
-            case "profile" -> en ? "You can update your delivery address in your profile."
-                    : "Bạn cập nhật địa chỉ giao hàng trong trang hồ sơ.";
-            default -> en ? "You can browse all products in the catalog." : "Bạn xem toàn bộ sản phẩm ở trang danh mục.";
-        };
-    }
 
     // ---------- Bước 1: ý định ----------
 
@@ -409,26 +451,6 @@ public class GenerativeUiService {
         return new Intent(intents, slots, requests, json.path("needs_clarification").asBoolean(false), question);
     }
 
-    /**
-     * Chế độ chat: chọn cách xử lý theo intent. Có intent tìm/so sánh/xem giá → tạo UI; giỏ/đơn/hồ sơ → điều
-     * hướng bằng câu cố định; chức năng chưa có → nói chưa hỗ trợ; còn lại → trả lời từ business context.
-     */
-    private static Route route(Intent intent) {
-        if (intent.intents().contains("CHECK_SHELF_LIFE") || intent.intents().contains("GET_COMPLIANCE_DOCS")) return Route.GENERATE_UI;
-        if (intent.intents().stream().anyMatch(UI_INTENTS::contains)) {
-            return Route.GENERATE_UI;
-        }
-        if (intent.intents().contains("CHECK_PROMOTIONS") && !slot(intent, "product_name").isBlank()) {
-            return Route.GENERATE_UI;
-        }
-        if (intent.intents().stream().anyMatch(NAVIGATE_PAGES::containsKey)) {
-            return Route.NAVIGATE;
-        }
-        if (intent.intents().stream().anyMatch(UNSUPPORTED_INTENTS::contains)) {
-            return Route.UNSUPPORTED;
-        }
-        return Route.ANSWER;
-    }
 
     // ---------- Bước 2: tool + sinh UI ----------
 
@@ -444,7 +466,7 @@ public class GenerativeUiService {
         intent.slots().path("product_names").forEach(node -> keywords.add(node.asString("")));
         if (keywords.stream().allMatch(String::isBlank)) {
             keywords.clear();
-            String name = slot(intent, "product_name");
+            String name = AgentRules.slot(intent, "product_name");
             if (!name.isBlank()) {
                 keywords.add(name);
             }
@@ -455,12 +477,12 @@ public class GenerativeUiService {
         if (reuseLast) {
             keywords.add(state.lastQuery());
         }
-        String sort = effectiveSort(intent, latest);
+        String sort = AgentRules.effectiveSort(intent, latest);
         if (sort.isBlank() && reuseLast) {
             sort = state.lastSort();
         }
         boolean browseNewest = keywords.isEmpty() && Set.of("newest", "price_asc", "most_reviewed").contains(sort);
-        AttributeQuery attributes = attributes(intent, keywords);
+        AttributeQuery attributes = AgentRules.attributes(intent, keywords);
         String question = intent.question();
         SearchResult result;
         if (NutritionCriteria.parse(latest).active()) {
@@ -476,13 +498,14 @@ public class GenerativeUiService {
             result = findProducts(intent, keywords, attributes, sort, locale, browseNewest ? 8 : 12);
         }
 
-        boolean grounded = wantsGroundedAnswer(intent, latest);
+        boolean grounded = AgentRules.wantsGroundedAnswer(intent, latest);
         if (result.resultCount() == 0) {
             // Không có sản phẩm nhưng câu còn ý chính sách (giao hàng, thanh toán…): vẫn trả lời các ý đó.
             Optional<String> reply = grounded && intent.intents().stream().anyMatch(POLICY_INTENTS::contains)
                     ? answers.compose(latest, history, locale, List.of(), false) : Optional.empty();
             if (reply.isPresent()) sendText(sink, reply.get());
-            else noMatches(sink, locale, NutritionCriteria.parse(latest).active());
+            else if (NutritionCriteria.parse(latest).active() || !suggestAlternatives(keywords, locale, sink))
+                noMatches(sink, locale, NutritionCriteria.parse(latest).active());
             return;
         }
         Map<String, Object> preference = preference(intent, state);
@@ -497,9 +520,9 @@ public class GenerativeUiService {
         if (grounded) {
             SearchResult withFacts = intent.intents().contains("ASK_PRODUCT_INFO") ? result
                     : products.withFacts(result, locale, 6);
-            text = answers.compose(latest, history, locale, rows(withFacts), wantsReviews(intent, latest)).orElse(null);
+            text = answers.compose(latest, history, locale, AgentRules.rows(withFacts), AgentRules.wantsReviews(intent, latest)).orElse(null);
         }
-        sendText(sink, text != null ? text : summaryText(result, shown.question(), locale));
+        sendText(sink, text != null ? text : AgentRules.summaryText(result, shown.question(), locale));
         sendSurface(sink, surfaceId, result.dataModel(), components);
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("locale", locale);
@@ -663,33 +686,7 @@ public class GenerativeUiService {
     private record WantedItem(String subject, java.math.BigDecimal quantity) {
     }
 
-    private static boolean wantsQuickOrder(Intent intent) {
-        if (intent.intents().contains("ADD_TO_CART")) return true;
-        return intent.intents().contains("CREATE_RFQ")
-                && (!slot(intent, "product_name").isBlank() || intent.slots().path("product_names").size() > 0);
-    }
 
-    private static List<WantedItem> wantedItems(Intent intent) {
-        List<WantedItem> items = new ArrayList<>();
-        for (JsonNode part : intent.requests()) {
-            if (!ORDERABLE_REQUESTS.contains(part.path("intent").asString(""))) continue;
-            String subject = part.path("subject").asString("").trim();
-            if (subject.isBlank() || items.stream().anyMatch(item -> item.subject().equalsIgnoreCase(subject))) continue;
-            JsonNode quantity = part.path("quantity");
-            items.add(new WantedItem(subject, quantity.isNumber() && quantity.asDouble() > 0
-                    ? java.math.BigDecimal.valueOf(quantity.asDouble()) : null));
-        }
-        if (items.isEmpty()) {
-            List<String> names = new ArrayList<>(words(intent.slots().path("product_names")));
-            if (names.isEmpty() && !slot(intent, "product_name").isBlank()) names.add(slot(intent, "product_name"));
-            JsonNode quantity = intent.slots().path("quantity");
-            for (String name : names) {
-                items.add(new WantedItem(name, names.size() == 1 && quantity.isNumber() && quantity.asDouble() > 0
-                        ? java.math.BigDecimal.valueOf(quantity.asDouble()) : null));
-            }
-        }
-        return items.stream().limit(QUICK_ORDER_MAX_ITEMS).toList();
-    }
 
     /**
      * "Đặt nhanh 20 thùng coca zero và 10 gói mì": tìm đúng sản phẩm, đưa số lượng về lưới MOQ + bước và tồn thật,
@@ -699,14 +696,14 @@ public class GenerativeUiService {
      * @return false nếu câu không nêu được sản phẩm nào (nơi gọi xử lý như bình thường)
      */
     private boolean quickOrder(Intent intent, String latest, String locale, EventSink sink) throws IOException {
-        List<WantedItem> wanted = wantedItems(intent);
-        boolean allStock = wantsAllStock(latest);
+        List<WantedItem> wanted = AgentRules.wantedItems(intent);
+        boolean allStock = AgentRules.wantsAllStock(latest);
         if (wanted.isEmpty()) return false;
         boolean en = "en".equals(locale);
         List<Picked> picked = new ArrayList<>();
         Set<Object> seen = new java.util.HashSet<>();
         for (WantedItem item : wanted) {
-            List<Map<String, Object>> found = rows(findProducts(intent, List.of(item.subject()), null, "", locale, 4));
+            List<Map<String, Object>> found = AgentRules.rows(findProducts(intent, List.of(item.subject()), null, "", locale, 4));
             Map<String, Object> product = found.stream()
                     .filter(row -> Boolean.TRUE.equals(row.get("priceAvailable")) && !seen.contains(row.get("productId")))
                     .findFirst().orElse(null);
@@ -735,26 +732,20 @@ public class GenerativeUiService {
     private static final Pattern COMPARE_CUE = Pattern.compile(
             "\\b(so sanh|so voi|vs|versus|compare|hay hon|tot hon|ngon hon|ben nao|hang nao|thuong hieu nao|which brand)\\b");
 
-    private static boolean wantsComparison(Intent intent, String latest) {
-        return intent.intents().contains("COMPARE_PRODUCTS") || COMPARE_CUE.matcher(normalized(latest)).find();
-    }
 
-    private static boolean wantsAllStock(String latest) {
-        return ALL_STOCK.matcher(normalized(latest)).find();
-    }
 
     private boolean wantsBrandOrder(Intent intent, String latest, List<BrandInsightRepository.BrandRow> named) {
-        String text = normalized(latest);
+        String text = AgentRules.normalized(latest);
         return !named.isEmpty() && ALL_PRODUCTS.matcher(text).find()
-                && (wantsQuickOrder(intent) || ORDER_VERB.matcher(text).find());
+                && (AgentRules.wantsQuickOrder(intent) || ORDER_VERB.matcher(text).find());
     }
 
     /** "Đặt tất cả sản phẩm Aquavina": mọi sản phẩm đang bán của thương hiệu, mỗi món theo số lượng khách nói hoặc MOQ. */
     private void brandOrder(List<BrandInsightRepository.BrandRow> named, Intent intent, String latest, String locale,
             EventSink sink) throws IOException {
         boolean en = "en".equals(locale);
-        boolean allStock = wantsAllStock(latest);
-        java.math.BigDecimal quantity = allStock ? null : eachQuantity(intent, latest);
+        boolean allStock = AgentRules.wantsAllStock(latest);
+        java.math.BigDecimal quantity = allStock ? null : AgentRules.eachQuantity(intent, latest);
         List<Picked> picked = new ArrayList<>();
         List<String> empty = new ArrayList<>();
         for (BrandInsightRepository.BrandRow brand : named) {
@@ -781,22 +772,7 @@ public class GenerativeUiService {
     private static final Pattern POPULAR = Pattern.compile(
             "\\b(yeu thich nhat|ua thich nhat|duoc \\w+ ?\\w* ?yeu thich|duoc yeu thich|most|popular|best)\\b");
 
-    private static boolean wantsFavoritesOrder(Intent intent, String latest) {
-        String text = normalized(latest);
-        return FAVORITES.matcher(text).find() && !POPULAR.matcher(text).find()
-                && (wantsQuickOrder(intent) || ORDER_VERB.matcher(text).find());
-    }
 
-    /** "Mỗi món 2": số lượng cho từng món; không nói thì dùng số lượng chung (nếu có), còn không thì MOQ. */
-    private static java.math.BigDecimal eachQuantity(Intent intent, String latest) {
-        Matcher each = EACH_QUANTITY.matcher(normalized(latest));
-        if (each.find()) {
-            java.math.BigDecimal value = new java.math.BigDecimal(each.group(1));
-            if (value.signum() > 0) return value;
-        }
-        JsonNode quantity = intent.slots().path("quantity");
-        return quantity.isNumber() && quantity.asDouble() > 0 ? java.math.BigDecimal.valueOf(quantity.asDouble()) : null;
-    }
 
     private void favoritesOrder(UUID customerId, Intent intent, String latest, String locale, EventSink sink)
             throws IOException {
@@ -808,8 +784,8 @@ public class GenerativeUiService {
                     : "Bạn chưa có sản phẩm yêu thích nào. Bấm biểu tượng trái tim trên sản phẩm để lưu, rồi nhắn lại mình nhé.");
             return;
         }
-        boolean allStock = wantsAllStock(latest);
-        java.math.BigDecimal quantity = allStock ? null : eachQuantity(intent, latest);
+        boolean allStock = AgentRules.wantsAllStock(latest);
+        java.math.BigDecimal quantity = allStock ? null : AgentRules.eachQuantity(intent, latest);
         List<Picked> picked = favorites.stream()
                 .map(row -> new Picked(String.valueOf(row.get("name")), row, quantity,
                         List.<Map<String, Object>>of(), allStock))
@@ -837,12 +813,12 @@ public class GenerativeUiService {
                         : product.get("name") + " hiện chưa có giá bán nên chưa đặt được.");
                 continue;
             }
-            java.math.BigDecimal moq = decimal(product.get("minOrderQuantity"), java.math.BigDecimal.ONE);
-            java.math.BigDecimal step = decimal(product.get("quantityStep"), java.math.BigDecimal.ONE);
+            java.math.BigDecimal moq = AgentRules.decimal(product.get("minOrderQuantity"), java.math.BigDecimal.ONE);
+            java.math.BigDecimal step = AgentRules.decimal(product.get("quantityStep"), java.math.BigDecimal.ONE);
             if (step.signum() <= 0) step = java.math.BigDecimal.ONE;
-            java.math.BigDecimal stock = decimal(product.get("availableQuantity"), null);
+            java.math.BigDecimal stock = AgentRules.decimal(product.get("availableQuantity"), null);
             String name = String.valueOf(product.get("name"));
-            String unit = unitLabel(String.valueOf(product.get("unitCode")), en);
+            String unit = AgentRules.unitLabel(String.valueOf(product.get("unitCode")), en);
             if (stock == null || stock.compareTo(moq) < 0) {
                 problems.add(en ? name + " is out of stock right now." : name + " hiện đã hết hàng.");
                 continue;
@@ -853,27 +829,27 @@ public class GenerativeUiService {
             if (item.allStock()) {
                 // "Đặt hết số lượng hiện có": lấy phần tồn lớn nhất nằm đúng lưới MOQ + bước.
                 quantity = onGrid(stock, moq, step, java.math.RoundingMode.FLOOR);
-                note = en ? "all " + plain(stock) + " " + unit + " currently in stock"
-                        + (quantity.compareTo(stock) < 0 ? ", rounded down to steps of " + plain(step) : "")
-                        : "toàn bộ " + plain(stock) + " " + unit + " đang có trong kho"
-                        + (quantity.compareTo(stock) < 0 ? ", làm tròn xuống theo bước " + plain(step) : "");
+                note = en ? "all " + AgentRules.plain(stock) + " " + unit + " currently in stock"
+                        + (quantity.compareTo(stock) < 0 ? ", rounded down to steps of " + AgentRules.plain(step) : "")
+                        : "toàn bộ " + AgentRules.plain(stock) + " " + unit + " đang có trong kho"
+                        + (quantity.compareTo(stock) < 0 ? ", làm tròn xuống theo bước " + AgentRules.plain(step) : "");
             } else if (quantity.compareTo(stock) > 0) {
                 quantity = onGrid(stock, moq, step, java.math.RoundingMode.FLOOR);
-                note = en ? "only " + plain(quantity) + " left in stock" : "kho chỉ còn đủ " + plain(quantity);
+                note = en ? "only " + AgentRules.plain(quantity) + " left in stock" : "kho chỉ còn đủ " + AgentRules.plain(quantity);
             } else if (item.quantity() == null) {
                 note = en ? "minimum order" : "mức đặt tối thiểu";
             } else if (requested.compareTo(moq) < 0) {
-                note = en ? "you asked for " + plain(requested) + " but the minimum order is " + plain(moq) + " " + unit
-                        + ", so I added " + plain(quantity)
-                        : "bạn đặt " + plain(requested) + " nhưng sản phẩm này phải đặt tối thiểu " + plain(moq) + " " + unit
-                        + " nên mình đặt " + plain(quantity);
+                note = en ? "you asked for " + AgentRules.plain(requested) + " but the minimum order is " + AgentRules.plain(moq) + " " + unit
+                        + ", so I added " + AgentRules.plain(quantity)
+                        : "bạn đặt " + AgentRules.plain(requested) + " nhưng sản phẩm này phải đặt tối thiểu " + AgentRules.plain(moq) + " " + unit
+                        + " nên mình đặt " + AgentRules.plain(quantity);
             } else if (quantity.compareTo(requested) != 0) {
-                note = en ? "rounded to the order rule: minimum " + plain(moq) + ", steps of " + plain(step)
-                        : "làm tròn theo quy định đặt: tối thiểu " + plain(moq) + ", mỗi bước " + plain(step);
+                note = en ? "rounded to the order rule: minimum " + AgentRules.plain(moq) + ", steps of " + AgentRules.plain(step)
+                        : "làm tròn theo quy định đặt: tối thiểu " + AgentRules.plain(moq) + ", mỗi bước " + AgentRules.plain(step);
             }
             chosen.add(product.get("productId"));
             items.add(Map.of("product", product, "quantity", quantity));
-            lines.add("- " + name + ": " + plain(quantity) + " " + unit + (note == null ? "" : " (" + note + ")"));
+            lines.add("- " + name + ": " + AgentRules.plain(quantity) + " " + unit + (note == null ? "" : " (" + note + ")"));
             found.stream().filter(row -> row != product && Boolean.TRUE.equals(row.get("priceAvailable")))
                     .limit(2).forEach(alternatives::add);
         }
@@ -912,26 +888,8 @@ public class GenerativeUiService {
         return moq.add(steps.multiply(step)).stripTrailingZeros();
     }
 
-    private static java.math.BigDecimal decimal(Object value, java.math.BigDecimal fallback) {
-        if (value instanceof java.math.BigDecimal number) return number;
-        if (value instanceof Number number) return new java.math.BigDecimal(number.toString());
-        if (value instanceof String text && !text.isBlank()) {
-            try {
-                return new java.math.BigDecimal(text);
-            } catch (NumberFormatException ignored) {
-                return fallback;
-            }
-        }
-        return fallback;
-    }
 
-    private static String plain(java.math.BigDecimal value) {
-        return value.stripTrailingZeros().toPlainString();
-    }
 
-    private static String unitLabel(String code, boolean en) {
-        return en ? code.toLowerCase(java.util.Locale.ROOT) : UNIT_VI.getOrDefault(code, code.toLowerCase(java.util.Locale.ROOT));
-    }
 
     // ---------- Khối trợ lý gắn trên trang thường (page slots) ----------
 
@@ -951,7 +909,7 @@ public class GenerativeUiService {
             ".*\\b(tuong tu|thay the|similar|alternatives?|substitutes?)\\b.*");
 
     private Intent asSimilarRequest(Intent intent, String latest) {
-        if (intent.intents().contains("RECOMMEND_SUBSTITUTE") || !SIMILAR_REQUEST.matcher(normalized(latest)).matches())
+        if (intent.intents().contains("RECOMMEND_SUBSTITUTE") || !SIMILAR_REQUEST.matcher(AgentRules.normalized(latest)).matches())
             return intent;
         List<String> intents = new ArrayList<>(intent.intents());
         intents.add(0, "RECOMMEND_SUBSTITUTE");
@@ -976,15 +934,15 @@ public class GenerativeUiService {
     private Intent withCurrentProduct(Intent intent, String latest, Map<String, Object> current) {
         if (current == null || !(intent.slots() instanceof ObjectNode slots)) return intent;
         boolean productQuestion = intent.intents().stream().anyMatch(PRODUCT_SUBJECT_INTENTS::contains);
-        boolean named = !slot(intent, "product_name").isBlank() || intent.slots().path("product_names").size() > 0;
-        if (!productQuestion || (named && !THIS_PRODUCT.matcher(normalized(latest)).matches())) return intent;
+        boolean named = !AgentRules.slot(intent, "product_name").isBlank() || intent.slots().path("product_names").size() > 0;
+        if (!productQuestion || (named && !THIS_PRODUCT.matcher(AgentRules.normalized(latest)).matches())) return intent;
         String name = String.valueOf(current.get("name"));
         slots.put("product_name", name);
         slots.remove("product_names");
         for (JsonNode part : intent.requests()) {
             if (part instanceof ObjectNode request && (request.path("subject").isNull()
                     || request.path("subject").asString("").isBlank()
-                    || THIS_PRODUCT.matcher(normalized(request.path("subject").asString(""))).matches())) {
+                    || THIS_PRODUCT.matcher(AgentRules.normalized(request.path("subject").asString(""))).matches())) {
                 request.put("subject", name);
             }
         }
@@ -998,7 +956,7 @@ public class GenerativeUiService {
     private void productPageWidget(Intent intent, String latest, Map<String, Object> current, String locale,
             EventSink sink) throws IOException {
         if (current == null) return;
-        String text = normalized(latest);
+        String text = AgentRules.normalized(latest);
         boolean bundle = intent.intents().contains("RECOMMEND_BUNDLE") || WANTS_BUNDLE.matcher(text).matches();
         boolean similar = intent.intents().contains("RECOMMEND_SUBSTITUTE") || WANTS_SIMILAR.matcher(text).matches();
         if (!bundle && !similar) return;
@@ -1011,9 +969,9 @@ public class GenerativeUiService {
                     + name;
             Intent purpose = new Intent(List.of("RECOMMEND_BUNDLE"), mapper.createObjectNode().put("purpose", request),
                     mapper.createArrayNode(), false, null);
-            rows = rows(recommendProducts(purpose, request, List.of(), null, locale));
+            rows = AgentRules.rows(recommendProducts(purpose, request, List.of(), null, locale));
         } else {
-            rows = rows(products.similar(name, locale, 9));
+            rows = AgentRules.rows(products.similar(name, locale, 9));
         }
         List<Map<String, Object>> picked = rows.stream().filter(row -> !java.util.Objects.equals(row.get("productId"), currentId))
                 .limit(8).toList();
@@ -1123,14 +1081,14 @@ public class GenerativeUiService {
                 input.put("targetLocale", other);
                 input.put("texts", texts);
                 input.put("mustRewrite", Map.of());
-                input.put("products", productNames(dataModel));
+                input.put("products", AgentRules.productNames(dataModel));
                 ModelReply reply = callModel(library.localizePrompt(), json(input), 1800, 0F, "LOCALIZE");
                 JsonNode out = parseJson(reply.text());
                 int accepted = 0;
                 for (Map.Entry<String, String> entry : texts.entrySet()) {
                     if (out == null || !out.path(entry.getKey()).isString()) continue;
                     String value = out.path(entry.getKey()).asString().trim();
-                    if (value.isEmpty() || !numbers(entry.getValue()).containsAll(numbers(value))
+                    if (value.isEmpty() || !AgentRules.numbers(entry.getValue()).containsAll(AgentRules.numbers(value))
                             || !validator.textProblems(value).isEmpty()) continue;
                     otherTexts.put(entry.getKey(), value);
                     accepted++;
@@ -1254,7 +1212,7 @@ public class GenerativeUiService {
             input.put("targetLocale", locale);
             input.put("texts", texts);
             input.put("mustRewrite", mustRewrite);
-            input.put("products", productNames(data.dataModel()));
+            input.put("products", AgentRules.productNames(data.dataModel()));
             try {
                 ModelReply reply = callModel(library.localizePrompt(), json(input), 1800, 0F, "LOCALIZE");
                 JsonNode out = parseJson(reply.text());
@@ -1263,7 +1221,7 @@ public class GenerativeUiService {
                     if (out == null || !out.path(key).isString()) continue;
                     String value = out.path(key).asString().trim();
                     // Không nhận câu thêm con số mới, hoặc vẫn vi phạm luật câu chữ.
-                    if (value.isEmpty() || !numbers(literals.get(key)).containsAll(numbers(value))
+                    if (value.isEmpty() || !AgentRules.numbers(literals.get(key)).containsAll(AgentRules.numbers(value))
                             || !validator.textProblems(value).isEmpty()) continue;
                     rewritten.put(key, value);
                     accepted++;
@@ -1303,35 +1261,7 @@ public class GenerativeUiService {
         return true;
     }
 
-    private static Set<String> numbers(String text) {
-        Set<String> values = new java.util.HashSet<>();
-        Matcher matcher = DIGITS.matcher(text);
-        while (matcher.find()) values.add(matcher.group());
-        return values;
-    }
 
-    /** Tên sản phẩm đang hiển thị (ngữ cảnh cho bước dịch), tối đa 20. */
-    private static List<String> productNames(Map<String, Object> model) {
-        List<String> names = new ArrayList<>();
-        java.util.ArrayDeque<Object> stack = new java.util.ArrayDeque<>();
-        stack.push(model);
-        while (!stack.isEmpty() && names.size() < 20) {
-            Object value = stack.pop();
-            if (value instanceof Map<?, ?> map) {
-                Object name = map.get("name");
-                if (map.get("productId") != null && name != null && !names.contains(String.valueOf(name)))
-                    names.add(String.valueOf(name));
-                map.values().forEach(child -> {
-                    if (child != null) stack.push(child);
-                });
-            } else if (value instanceof List<?> list) {
-                list.forEach(child -> {
-                    if (child != null) stack.push(child);
-                });
-            }
-        }
-        return names;
-    }
 
     /**
      * Chế độ page: AI ghép cả trang thay trang mặc định. Lấy mọi nguồn dữ liệu trang có thể dùng (PageDataTool,
@@ -1347,7 +1277,7 @@ public class GenerativeUiService {
                 keywords.add(node.asString());
             }
         }
-        String name = slot(intent, "product_name");
+        String name = AgentRules.slot(intent, "product_name");
         if (keywords.isEmpty() && !name.isBlank()) {
             keywords.add(name);
         }
@@ -1355,8 +1285,8 @@ public class GenerativeUiService {
             keywords = java.util.Arrays.stream(state.lastQuery().split(",")).map(ProductSearchTool::searchTerm).toList();
             ((ObjectNode) intent.slots()).put("target_view", "table");
         }
-        String sort = effectiveSort(intent, latest);
-        AttributeQuery attributes = attributes(intent, keywords);
+        String sort = AgentRules.effectiveSort(intent, latest);
+        AttributeQuery attributes = AgentRules.attributes(intent, keywords);
         PageDataTool.PageData data = NutritionCriteria.parse(latest).active()
                 ? pageData.build(products.searchNutrition(latest, keywords, locale), locale, recommendationOwner, profile)
                 : needsRecommendation(intent, latest)
@@ -1365,21 +1295,21 @@ public class GenerativeUiService {
                 ? pageData.build(keywords, sort, locale, recommendationOwner, profile)
                 : pageData.build(findProducts(intent, keywords, attributes, sort, locale, 12), locale, recommendationOwner,
                         profile);
-        boolean focused = !isGeneralBrowse(latest) && !(intent.intents().contains("CHECK_PROMOTIONS") && keywords.isEmpty());
+        boolean focused = !AgentRules.isGeneralBrowse(latest) && !(intent.intents().contains("CHECK_PROMOTIONS") && keywords.isEmpty());
         if (focused && data.lists().getOrDefault("/products", 0) == 0) {
             noMatches(sink, locale, NutritionCriteria.parse(latest).active());
             return;
         }
         boolean home = !focused && state != null && "home".equals(state.placement());
-        if (home) data = homeOnly(data);
+        if (home) data = AgentRules.homeOnly(data);
         Map<String, Object> summary = new LinkedHashMap<>(focused ? Map.of() : data.summary());
         summary.put("query", data.summary().get("query"));
         summary.put("/products", data.summary().get("/products"));
         summary.put("request", latest);
         summary.put("locale", locale);
         summary.put("focused", focused);
-        summary.put("comparison", intent.intents().contains("COMPARE_PRODUCTS") || "table".equals(slot(intent, "target_view")));
-        summary.put("infoTopics", infoTopics(intent, latest));
+        summary.put("comparison", intent.intents().contains("COMPARE_PRODUCTS") || "table".equals(AgentRules.slot(intent, "target_view")));
+        summary.put("infoTopics", AgentRules.infoTopics(intent, latest));
         if (focused) {
             summary.put("allowedLists", List.of("/products"));
         }
@@ -1494,17 +1424,6 @@ public class GenerativeUiService {
     /** Danh sách riêng của khách; trang chủ đã có bán chạy, flash sale, danh mục, combo nên khối nhúng không lặp lại. */
     private static final Set<String> PERSONAL_LISTS = Set.of("/forYou", "/recentlyViewed", "/reorder", "/favorites");
 
-    private static PageDataTool.PageData homeOnly(PageDataTool.PageData data) {
-        Map<String, Integer> lists = new LinkedHashMap<>();
-        data.lists().forEach((path, count) -> {
-            if (PERSONAL_LISTS.contains(path) && count > 0) lists.put(path, count);
-        });
-        Map<String, Object> summary = new LinkedHashMap<>();
-        data.summary().forEach((key, value) -> {
-            if (!key.startsWith("/") || lists.containsKey(key)) summary.put(key, value);
-        });
-        return new PageDataTool.PageData(data.dataModel(), summary, lists, data.query(), data.sort(), data.productNames());
-    }
 
     /** Trang mặc định khi model lỗi hoặc sai schema hai lần; chỉ dùng danh sách có dữ liệu. */
     JsonNode defaultPageLayout(PageDataTool.PageData data, String latest, String surfaceId) {
@@ -1611,45 +1530,22 @@ public class GenerativeUiService {
     private static final Set<String> GROUNDED_INTENTS = Set.of("ASK_PRODUCT_INFO", "RECOMMEND_SUBSTITUTE",
             "RECOMMEND_BUNDLE", "CHECK_SHELF_LIFE", "GET_COMPLIANCE_DOCS");
 
-    /**
-     * Câu cần câu trả lời văn bản thật sự (không chỉ "tìm thấy N sản phẩm"): hỏi thông tin/chính sách, nhiều ý,
-     * nhờ khuyên chọn ("cái nào hợp … hơn", "có nên…") hoặc hỏi đánh giá của khách khác.
-     */
-    private static boolean wantsGroundedAnswer(Intent intent, String latest) {
-        if (intent.intents().stream().anyMatch(code -> GROUNDED_INTENTS.contains(code) || POLICY_INTENTS.contains(code)))
-            return true;
-        Set<String> distinct = new java.util.HashSet<>();
-        intent.requests().forEach(part -> distinct.add(part.path("intent").asString("")));
-        if (distinct.size() >= 2 || intent.slots().path("info_topics").size() > 0) return true;
-        return wantsReviews(intent, latest) || normalized(latest).matches(
-                ".*\\b(nen|phu hop|hop voi|tot hon|ngon hon|hon|khac nhau|khac gi|tai sao|vi sao|bao lau|the nao|nhu nao|"
-                        + "co duoc khong|which|better|should|why|how long|difference)\\b.*");
-    }
 
-    private static boolean wantsReviews(Intent intent, String latest) {
-        for (JsonNode topic : intent.slots().path("info_topics"))
-            if (topic.asString("").startsWith("review")) return true;
-        return normalized(latest).matches(".*\\b(danh gia|review|reviews|nhan xet|feedback|cham diem)\\b.*");
-    }
 
     @SuppressWarnings("unchecked")
-    private static List<Map<String, Object>> rows(SearchResult result) {
-        Object rows = result.dataModel().get("products");
-        return rows instanceof List<?> list ? (List<Map<String, Object>>) list : List.of();
-    }
 
     private boolean needsRecommendation(Intent intent, String latest) {
-        return isBroadHealthyRequest(latest) || !slot(intent, "purpose").isBlank()
-                || !slot(intent, "recommendation_goal").isBlank();
+        return AgentRules.isBroadHealthyRequest(latest) || !AgentRules.slot(intent, "purpose").isBlank()
+                || !AgentRules.slot(intent, "recommendation_goal").isBlank();
     }
 
     private SearchResult recommendProducts(Intent intent, String latest, List<String> keywords,
             AttributeQuery attributes, String locale) {
-        List<String> candidateQueries = words(intent.slots().path("candidate_queries"));
-        SearchResult candidates = !slot(intent, "purpose").isBlank() && keywords.isEmpty() && attributes == null
+        List<String> candidateQueries = AgentRules.words(intent.slots().path("candidate_queries"));
+        SearchResult candidates = !AgentRules.slot(intent, "purpose").isBlank() && keywords.isEmpty() && attributes == null
                 ? candidateQueries == null ? products.empty()
                     : products.withFacts(products.search(candidateQueries, "relevance", 20, locale), locale, 20)
-                : isBroadHealthyRequest(latest) || (keywords.isEmpty() && attributes == null)
+                : AgentRules.isBroadHealthyRequest(latest) || (keywords.isEmpty() && attributes == null)
                 ? products.recommendationCandidates(locale)
                 : products.withFacts(findProducts(intent, keywords, attributes, "relevance", locale, 20), locale, 20);
         String system = """
@@ -1685,43 +1581,9 @@ public class GenerativeUiService {
         }
     }
 
-    private static String normalized(String text) {
-        return Normalizer.normalize(text.toLowerCase(Locale.ROOT), Normalizer.Form.NFD)
-                .replaceAll("\\p{M}+", "").replace('đ', 'd').replaceAll("[^a-z0-9]+", " ").trim();
-    }
 
-    private static boolean isGeneralBrowse(String latest) {
-        return Set.of("goi y trang mua sam phu hop voi toi", "goi y cho toi", "goi y cho tui", "trang chu", "goi y mua sam",
-                "show me products", "personalized homepage", "home", "browse products").contains(normalized(latest));
-    }
 
-    private static String effectiveSort(Intent intent, String latest) {
-        String text = normalized(latest);
-        if (text.matches(".*\\b(re nhat|gia thap nhat|cheapest|lowest price)\\b.*")) return "price_asc";
-        if (text.matches(".*\\b(nhieu.*(review|danh gia)|(review|danh gia).*nhieu|most reviewed)\\b.*")) return "most_reviewed";
-        return slot(intent, "sort");
-    }
 
-    private static List<String> infoTopics(Intent intent, String latest) {
-        List<String> topics = new ArrayList<>();
-        if (intent.intents().contains("CHECK_SHELF_LIFE")) {
-            topics.add("storage");
-            topics.add("technical");
-        }
-        if (intent.intents().contains("GET_COMPLIANCE_DOCS")) topics.add("compliance");
-        if (NutritionCriteria.parse(latest).active()) topics.add("nutrition");
-        intent.slots().path("info_topics").forEach(topic -> {
-            if (Set.of("nutrition", "description", "storage", "origin", "technical", "compliance").contains(topic.asString()))
-                topics.add(topic.asString());
-        });
-        String text = normalized(latest);
-        if (text.matches(".*\\b(dinh duong|suc khoe|healthy|nutrition)\\b.*")) {
-            topics.add("nutrition");
-            topics.add("description");
-        }
-        if (!slot(intent, "purpose").isBlank() || !slot(intent, "recommendation_goal").isBlank()) topics.add("description");
-        return topics.stream().distinct().toList();
-    }
 
     // ---------- Tra cứu thông tin sản phẩm (bảo quản, xuất xứ, thành phần, dinh dưỡng) ----------
 
@@ -1758,54 +1620,15 @@ public class GenerativeUiService {
         return result;
     }
 
-    /** Only broaden general healthy requests; never discard a specific dietary condition. */
-    private static boolean isBroadHealthyRequest(String text) {
-        String normalized = Normalizer.normalize(text.toLowerCase(Locale.ROOT), Normalizer.Form.NFD)
-                .replaceAll("\\p{M}+", "").replace('đ', 'd')
-                .replaceAll("[^a-z0-9]+", " ").trim();
-        boolean healthIntent = normalized.matches(".*\\b(healthy|health|khoe|lanh manh|dinh duong)\\b.*");
-        if (!healthIntent) return false;
-        String remainder = normalized.replaceAll(
-                "\\b(san|pham|thuc|an|do|mon|hang|loai|nao|co|khong|ko|khong|k|tot|cho|suc|khoe|healthy|health|lanh|manh|dinh|duong|tu|nhien|ban|tim|kiem|minh|toi|tui|gi|goi|y|muon|can|xin|xem|voi|nhe|a|duoc|of|food|foods|product|products|healthy|health|for|me|any|some|are|there|do|you|have|please|recommend|show)\\b", " ")
-                .replaceAll("\\s+", "").trim();
-        return remainder.isEmpty();
-    }
 
-    /** Đọc slot attributes của bước ý định; không có điều kiện thuộc tính nào thì trả null (tìm theo tên). */
-    private static AttributeQuery attributes(Intent intent, List<String> keywords) {
-        JsonNode node = intent.slots().path("attributes");
-        if (!node.isObject()) {
-            return null;
-        }
-        AttributeQuery query = new AttributeQuery(words(node.path("origin")), words(node.path("storage")),
-                words(node.path("contains")), words(node.path("nutrient")), words(node.path("compliance")),
-                keywords.isEmpty() ? null : keywords);
-        AttributeQuery onlyAttributes = new AttributeQuery(query.origin(), query.storage(), query.contains(),
-                query.nutrient(), query.compliance(), null);
-        return onlyAttributes.isEmpty() ? null : query;
-    }
 
-    /** Slot có thể là chuỗi hoặc mảng chuỗi; tối đa 6 từ, bỏ chuỗi rỗng. */
-    private static List<String> words(JsonNode node) {
-        List<String> words = new ArrayList<>();
-        if (node.isString() && !node.asString().isBlank()) {
-            words.add(node.asString().trim());
-        } else if (node.isArray()) {
-            node.forEach(item -> {
-                if (item.isString() && !item.asString().isBlank() && words.size() < 6) {
-                    words.add(item.asString().trim());
-                }
-            });
-        }
-        return words.isEmpty() ? null : words;
-    }
 
     // ---------- Trả lời bằng văn bản ----------
 
     /** Policies are excerpts from maintained shop documentation, never a free-form model reply. */
     private String answer(Intent intent, String locale) {
         if (intent.intents().stream().anyMatch(UNSUPPORTED_INTENTS::contains)) return ShoppingResponsePolicy.unknown(locale);
-        String topic = slot(intent, "topic");
+        String topic = AgentRules.slot(intent, "topic");
         if (intent.intents().contains("ESTIMATE_SHIPPING_FEE") || intent.intents().contains("CHECK_MOV_AND_SHIPPING")) topic = "shipping";
         if (intent.intents().contains("CHECK_PROMOTIONS")) topic = "promotions";
         if (intent.intents().contains("CHECK_RFQ_STATUS")) topic = "ordering";
@@ -1901,8 +1724,8 @@ public class GenerativeUiService {
     /** Lựa chọn hiển thị của phiên: người dùng vừa nói (slot) thắng state FE gửi lại; chỉ nhận grid/table, compact/comfortable. */
     private Map<String, Object> preference(Intent intent, AgentState state) {
         Map<String, Object> preference = new LinkedHashMap<>();
-        String view = slot(intent, "target_view");
-        String density = slot(intent, "density");
+        String view = AgentRules.slot(intent, "target_view");
+        String density = AgentRules.slot(intent, "density");
         if (view.isBlank() && state != null && state.view() != null) {
             view = state.view();
         }
@@ -1918,25 +1741,6 @@ public class GenerativeUiService {
         return preference;
     }
 
-    /** Câu chữ ngắn đi kèm khối UI trong chat; dựng cố định từ số kết quả, không để model viết số. */
-    private static String summaryText(SearchResult result, String question, String locale) {
-        boolean en = "en".equals(locale);
-        if (question != null && !question.isBlank()) {
-            return question;
-        }
-        if (result.resultCount() == 0) {
-            return en ? "I couldn't find a matching product." : "Mình chưa tìm thấy sản phẩm phù hợp.";
-        }
-        if (result.query() == null) {
-            Object query = result.dataModel().get("query");
-            Object sort = query instanceof Map<?, ?> params ? params.get("sort") : null;
-            if ("price_asc".equals(sort)) return en ? "Products ordered by lowest price." : "Các sản phẩm được xếp theo giá thấp nhất.";
-            if ("most_reviewed".equals(sort)) return en ? "Products with the most reviews." : "Các sản phẩm có nhiều lượt đánh giá nhất.";
-            return en ? "Here are the latest products." : "Đây là các sản phẩm mới nhất.";
-        }
-        return en ? "Found " + result.resultCount() + " products for “" + result.query() + "”."
-                : "Mình tìm thấy " + result.resultCount() + " sản phẩm cho “" + result.query() + "”.";
-    }
 
     private Map<String, Object> intentJson(Intent intent) {
         Map<String, Object> value = new LinkedHashMap<>();
@@ -1948,25 +1752,7 @@ public class GenerativeUiService {
         return value;
     }
 
-    /** Ngắn hạn: 6 lượt gần nhất (mỗi lượt tối đa 500 ký tự) làm ngữ cảnh hội thoại cho bước nhận diện ý định. */
-    private static String history(List<ChatMessage> messages) {
-        StringBuilder text = new StringBuilder();
-        int from = Math.max(0, messages.size() - 1 - HISTORY_TURNS);
-        for (ChatMessage message : messages.subList(from, messages.size() - 1)) {
-            String content = message.content() == null ? "" : message.content().trim();
-            if (content.length() > 500) {
-                content = content.substring(0, 500);
-            }
-            text.append("user".equals(message.role()) ? "user" : "assistant").append(": ").append(content)
-                    .append('\n');
-        }
-        return text.toString().trim();
-    }
 
-    private static String slot(Intent intent, String name) {
-        JsonNode value = intent.slots().path(name);
-        return value.isString() ? value.asString().trim() : "";
-    }
 
     private static String newSurfaceId(String mode) {
         return mode + "-" + UUID.randomUUID().toString().substring(0, 8);

@@ -10,7 +10,6 @@ import com.se203730.mvc.generateuibe.features.customer.entity.OrderPackage;
 import com.se203730.mvc.generateuibe.features.customer.enums.OrderStatus;
 import com.se203730.mvc.generateuibe.features.customer.repository.OrderPackageRepository;
 import com.se203730.mvc.generateuibe.features.customer.repository.OrderRepository;
-import com.se203730.mvc.generateuibe.features.customer.repository.PackageRefundRepository;
 import com.se203730.mvc.generateuibe.features.customer.service.DeliveryEstimateService;
 import com.se203730.mvc.generateuibe.features.customer.service.NotificationEventPublisher;
 import com.se203730.mvc.generateuibe.features.delivery.dto.response.ClaimedPackageResponse;
@@ -37,12 +36,10 @@ public class DeliveryPackageClaimService {
     private final OrderRepository orders;
     private final OrderPackageRepository packages;
     private final DeliveryPackageClaimRepository claims;
-    private final PackageRefundRepository refunds;
     private final DatabaseClock clock;
     private final NotificationEventPublisher notifications;
     private final DeliveryEstimateService routing;
     private final com.se203730.mvc.generateuibe.features.customer.service.PackageStockService stockService;
-    private static final List<String> ACTIVE_REFUNDS = List.of("REQUESTED", "APPROVED", "PROCESSING");
 
     @Transactional
     public ClaimedPackageResponse claim(UUID staffId, UUID packageId) {
@@ -62,10 +59,6 @@ public class DeliveryPackageClaimService {
         }
         if (!orders.hasSuccessfulPayment(order.getId(), order.getTotalAmount())) {
             throw new BusinessException(ErrorCode.ORDER_PAYMENT_REQUIRED);
-        }
-        // Khách đang yêu cầu hủy package thì chưa được nhận giao.
-        if (refunds.existsByOrderPackageIdInAndStatusIn(List.of(packageId), ACTIVE_REFUNDS)) {
-            throw new BusinessException(ErrorCode.CONFLICT);
         }
         DeliveryPackageClaim existing = claims.findById(packageId).orElse(null);
         if (existing != null) {
