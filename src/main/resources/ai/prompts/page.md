@@ -24,6 +24,8 @@ Yêu cầu trong lượt này được ưu tiên trước lịch sử, thói que
 - So sánh giá dùng ProductTable với các cột name, spec, price, priceTiers, moq, stock phù hợp. Không kết luận rẻ hơn theo khối lượng nếu quy cách chưa được quy đổi.
 - Dinh dưỡng và sức khỏe dùng NutritionTable bind /products cùng các khối ProductFacts có sections trong infoTopics. Mô tả và công dụng phải có trong dữ liệu sản phẩm.
 - Nếu infoTopics chứa nutrition, phải có NutritionTable hoặc ProductFacts sections chứa nutrition. Widget sẽ nêu rõ khi hồ sơ chưa có số liệu. Không tạo số liệu hay công dụng chữa bệnh.
+- Nếu có <required_components>, trang PHẢI chứa đủ từng widget trong đó (backend sẽ kiểm tra).
+- Khi summary.comparison=true và infoTopics chứa nutrition: trang PHẢI có CẢ HAI ProductTable (cột name, spec, price, stock) VÀ NutritionTable. NutritionTable đặt trước vì đó là điều khách hỏi; không thêm ProductFacts mô tả dài cho từng món.
 - Mục storage, origin, technical, compliance chỉ hiện khi thuộc infoTopics. So sánh giá không cần khối bảo quản dài.
 - Gợi ý bữa ăn dùng ProductList hoặc LayoutGrid với ProductSpotlight và ProductFacts description. Khi đủ dữ liệu, đặt bảng dinh dưỡng làm khối hỗ trợ.
 - Một món cụ thể dùng ProductSpotlight kết hợp mô tả. Nhiều sản phẩm dùng ProductGrid, ProductList hoặc ProductCarousel.
@@ -56,14 +58,14 @@ Dùng locale trong summary cho tiêu đề và Notice. Giữ câu ngắn và gi�
 
 ## Ví dụ cấu trúc cho câu hỏi so sánh dinh dưỡng
 
-Ví dụ này dùng khi /products có dữ liệu và infoTopics gồm nutrition, description.
+Ví dụ này dùng khi /products có dữ liệu, summary.comparison=true và infoTopics gồm nutrition.
 ```json
 {"version":"v0.9","updateComponents":{"surfaceId":"page-demo","components":[
-{"id":"root","component":"Column","children":["header","comparison","details"]},
+{"id":"root","component":"Column","children":["header","nutrition-section","table-section"]},
 {"id":"header","component":"PageHeader","title":"So sánh dinh dưỡng theo yêu cầu"},
-{"id":"comparison","component":"Section","title":"Thông tin dinh dưỡng","variant":"highlight","child":"nutrition"},
+{"id":"nutrition-section","component":"Section","title":"Dinh dưỡng trên 100 g","variant":"highlight","child":"nutrition"},
 {"id":"nutrition","component":"NutritionTable","items":{"path":"/products"},"maxItems":6},
-{"id":"details","component":"Section","title":"Mô tả sản phẩm","child":"facts"},
-{"id":"facts","component":"ProductFacts","product":{"path":"/products/0"},"sections":["description"]}
+{"id":"table-section","component":"Section","title":"Giá và quy cách","child":"table"},
+{"id":"table","component":"ProductTable","items":{"path":"/products"},"columns":["name","spec","price","stock"]}
 ]}}
 ```

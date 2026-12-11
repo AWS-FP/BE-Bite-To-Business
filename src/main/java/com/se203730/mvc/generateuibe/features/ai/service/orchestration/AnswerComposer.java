@@ -58,6 +58,9 @@ public class AnswerComposer {
               công dụng chữa bệnh. Đánh giá là ý kiến khách, không phải kiểm nghiệm.
             - nutritionVerified=false nghĩa là số liệu dinh dưỡng chưa đối chiếu nguồn: nói rõ là số liệu tham khảo,
               không kết luận "giàu/ít/không" từ số liệu đó; facts.notes nêu giới hạn bằng chứng thì nhắc ngắn gọn.
+            - facts.nutritionReference là số liệu tham khảo theo LOẠI thực phẩm từ USDA (trên 100 g, sống), không phải
+              nhãn của sản phẩm: được dùng để so sánh dinh dưỡng, ghi nguồn "theo USDA cho <food>" và nhắc ngắn đây là
+              số liệu tham khảo; có note thì nêu note. Chỉ dùng con số có trong nutrients.
             - <orders> là đơn của chính khách đang hỏi (mới nhất trước). Hỏi đơn/giao hàng thì nêu mã đơn, trạng thái,
               thanh toán và từng gói (ngày giao, trạng thái giao) đúng như dữ liệu; không đoán giờ giao cụ thể, không hứa
               thời gian. Đơn chưa thanh toán thì nhắc thanh toán bằng QR trong trang Đơn hàng. <orders> rỗng nghĩa là
@@ -187,7 +190,7 @@ public class AnswerComposer {
         if (row.get("facts") instanceof Map<?, ?> facts) {
             Map<String, Object> kept = new LinkedHashMap<>();
             for (String key : List.of("brand", "category", "description", "storage", "technical", "originDetail",
-                    "compliance", "nutritionBasis", "nutrition", "nutritionVerified", "notes")) {
+                    "compliance", "nutritionBasis", "nutrition", "nutritionVerified", "nutritionReference", "notes")) {
                 Object value = ((Map<String, Object>) facts).get(key);
                 if (value instanceof String text && text.length() > 400) value = text.substring(0, 400);
                 if (value != null) kept.put(key, value);

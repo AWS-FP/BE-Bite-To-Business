@@ -47,6 +47,18 @@ class PageGenerationLiveProbe {
                     .forEach(event -> System.out.println("PROBE TEXT | " + event.get("delta")));
             System.out.println("PROBE | " + request + " | " + (System.currentTimeMillis() - started) + "ms | "
                     + snapshot);
+            // Tóm tắt trang: loại widget, tiêu đề và sản phẩm (kèm có số liệu tham khảo USDA hay không).
+            String all = events.toString();
+            var components = java.util.regex.Pattern.compile("component=(\\w+)").matcher(all).results()
+                    .map(match -> match.group(1)).toList();
+            var titles = java.util.regex.Pattern.compile("title=([^,}]+)").matcher(all).results()
+                    .map(match -> match.group(1)).distinct().toList();
+            var products = java.util.regex.Pattern.compile("sku=([^,}]+), name=([^,}]+)").matcher(all).results()
+                    .map(match -> match.group(2)).distinct().toList();
+            var references = java.util.regex.Pattern.compile("nutritionReference=\\{source=[^,]+, fdcId=\\d+, food=([^,]+)")
+                    .matcher(all).results().map(match -> match.group(1)).distinct().toList();
+            System.out.println("PROBE PAGE | components=" + components + " | titles=" + titles);
+            System.out.println("PROBE PAGE | products=" + products + " | usda=" + references);
         }
     }
 }

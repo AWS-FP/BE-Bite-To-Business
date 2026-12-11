@@ -246,6 +246,9 @@ public class PageDataTool {
                     if (value instanceof String text) value = text.substring(0, Math.min(text.length(), 500));
                     if (value != null) details.put(key, value);
                 }
+                if (facts.get("nutritionReference") instanceof Map<?, ?> reference) {
+                    details.put("nutritionReference", "USDA: " + reference.get("food"));
+                }
                 item.put("facts", details);
             }
             if (row.containsKey("availableQuantity")) {

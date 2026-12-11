@@ -118,6 +118,25 @@ public class ProductAttributeSearchRepository {
 
     public record NutritionRow(UUID productId, String nutrient, String nutrientEn, String amount, String basis) {}
     public record Evidence(UUID productId, boolean nutritionVerified, String notesVi, String notesEn, String sources) {}
+    /** Một dòng số liệu tham khảo USDA (trên basis) gắn với sản phẩm; note nói chỗ mục tham chiếu khác sản phẩm. */
+    public record ReferenceRow(UUID productId, int fdcId, String source, String foodEn, String foodVi, String url,
+            String basis, String noteVi, String noteEn, String nutrientVi, String nutrientEn,
+            java.math.BigDecimal amount, String unit) {}
+
+    public List<ReferenceRow> nutritionReferences(List<UUID> ids) {
+        if (ids.isEmpty()) return List.of();
+        return jdbc.query("""
+                SELECT r.product_id,f.fdc_id,f.source,f.description_en,f.description_vi,f.source_url,f.basis,
+                       r.note_vi,r.note_en,v.nutrient_vi,v.nutrient_en,v.amount,v.unit
+                FROM public.product_nutrition_references r
+                JOIN public.nutrition_reference_foods f ON f.fdc_id=r.fdc_id
+                JOIN public.nutrition_reference_values v ON v.fdc_id=f.fdc_id
+                WHERE r.product_id IN (:ids)
+                ORDER BY r.product_id,v.sort_order
+                """, new MapSqlParameterSource("ids", ids), (rs, row) -> new ReferenceRow(rs.getObject(1, UUID.class),
+                rs.getInt(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7),
+                rs.getString(8), rs.getString(9), rs.getString(10), rs.getString(11), rs.getBigDecimal(12), rs.getString(13)));
+    }
 
     public List<NutritionRow> verifiedNutrition() {
         return jdbc.query("""
@@ -126,6 +145,21 @@ public class ProductAttributeSearchRepository {
                 JOIN public.products p ON p.id=n.product_id AND p.status='PUBLISHED'
                 JOIN public.product_details d ON d.product_id=p.id
                 JOIN public.product_detail_evidence e ON e.product_id=p.id AND e.nutrition_verified
+                """, new MapSqlParameterSource(), (rs, row) -> new NutritionRow(rs.getObject(1, UUID.class),
+                rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5)));
+    }
+
+    /** Đạm/chất xơ tham khảo USDA (trên 100 g) của sản phẩm chưa có nhãn đã đối chiếu, cùng dạng với verifiedNutrition. */
+    public List<NutritionRow> referenceNutrition() {
+        return jdbc.query("""
+                SELECT r.product_id,v.nutrient_vi,v.nutrient_en,
+                       trim(trailing '.' from trim(trailing '0' from v.amount::text)) || ' ' || v.unit,f.basis
+                FROM public.product_nutrition_references r
+                JOIN public.products p ON p.id=r.product_id AND p.status='PUBLISHED'
+                JOIN public.nutrition_reference_foods f ON f.fdc_id=r.fdc_id
+                JOIN public.nutrition_reference_values v ON v.fdc_id=r.fdc_id AND v.nutrient_en IN ('Protein','Fiber')
+                WHERE NOT EXISTS (SELECT 1 FROM public.product_detail_evidence e
+                                  WHERE e.product_id=r.product_id AND e.nutrition_verified)
                 """, new MapSqlParameterSource(), (rs, row) -> new NutritionRow(rs.getObject(1, UUID.class),
                 rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5)));
     }
