@@ -1,5 +1,6 @@
 package com.se203730.mvc.generateuibe.features.ai.service.orchestration;
 
+import com.se203730.mvc.generateuibe.features.ai.service.tools.ProductInsights;
 import com.se203730.mvc.generateuibe.features.ai.client.BedrockClient;
 import com.se203730.mvc.generateuibe.features.ai.client.BedrockClient.ModelReply;
 import com.se203730.mvc.generateuibe.features.ai.service.context.AiPromptLibrary;
@@ -39,7 +40,16 @@ public class AnswerComposer {
     private static final String SYSTEM = """
             Bạn là trợ lý mua hàng của Bite to Business (B2B thực phẩm, giao tại TP.HCM).
             Trả lời câu hỏi của khách CHỈ dựa trên <business_context>, <products>, <reviews> và <orders> được cung cấp.
-            - Trả lời đủ từng ý khách hỏi, theo thứ tự khách hỏi; mỗi ý 1–2 câu ngắn. Tối đa khoảng 120 từ.
+            - Trả lời đủ từng ý khách hỏi, theo thứ tự khách hỏi. Tối đa khoảng 170 từ.
+            - Bố cục khi có sản phẩm: 1 câu trả lời thẳng vào câu hỏi; sau đó mỗi món một gạch đầu dòng "- Tên (quy cách):
+              vì sao hợp + giá/giá sỉ + tồn kho"; cuối cùng 1 câu gợi ý bước tiếp (vd. thêm vào giỏ, xem món khác).
+            - products[].insights là số backend đã tính sẵn, dùng đúng nguyên văn: unitPrice (giá đang áp dụng),
+              bulkTiers (từ fromQuantity đơn vị thì unitPrice, tiết kiệm savedPerUnit/đơn vị, savedPercent %),
+              pricePerKg (giá mỗi kg, để so sánh món khác quy cách), minimumOrdersInStock (tồn kho đủ cho bao nhiêu lần
+              đặt tối thiểu). Khách hỏi giá sỉ, mua nhiều, chi phí hoặc so sánh giá thì ưu tiên nhắc các số này.
+            - Khi khách hỏi nấu món gì, dùng vào việc gì hoặc xin gợi ý theo món: được thêm một dòng bắt đầu bằng
+              "Gợi ý cách dùng:" theo kinh nghiệm bếp chung (món hợp, cách sơ chế phổ biến). Dòng này không có con số,
+              không khẳng định thành phần, xuất xứ, dinh dưỡng hay chất lượng của sản phẩm cụ thể.
             - Ý nào nguồn không có thông tin thì nói rõ "chưa có thông tin" cho ý đó, không suy đoán, không hứa.
             - Chỉ dùng con số (giá, phí, số ngày, %, số lượng) xuất hiện nguyên văn trong nguồn. Không tự tính tổng tiền.
             - Không suy ra điều kiện mà nguồn không nói. Chính sách phụ thuộc yếu tố khác (vd. phí giao theo quãng đường,
@@ -117,6 +127,7 @@ public class AnswerComposer {
         String user = sources + "\n<locale>" + locale + "</locale>\n<conversation>\n" + history
                 + "\n</conversation>\n<question>\n" + question + "\n</question>";
         ModelReply reply;
+        ModelUsageRecorder.stage("ANSWER");
         try {
             reply = bedrock.converse(SYSTEM, user, 700, 0.1F);
         } catch (RuntimeException exception) {
@@ -127,7 +138,6 @@ public class AnswerComposer {
         String problem = problem(text, sources + "\n" + question);
         log(reply, problem == null ? "SUCCEEDED" : "FAILED", problem);
         if (problem != null) {
-        ModelUsageRecorder.stage("ANSWER");
             log.info("Grounded answer rejected: {}", problem);
             return Optional.empty();
         }
@@ -184,6 +194,8 @@ public class AnswerComposer {
             }
             item.put("facts", kept);
         }
+        Map<String, Object> insights = ProductInsights.of(row);
+        if (!insights.isEmpty()) item.put("insights", insights);
         return item;
     }
 
