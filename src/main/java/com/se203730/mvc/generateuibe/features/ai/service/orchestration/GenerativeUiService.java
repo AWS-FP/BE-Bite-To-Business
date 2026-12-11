@@ -13,7 +13,6 @@ import com.se203730.mvc.generateuibe.features.ai.client.BedrockClient.ModelReply
 import com.se203730.mvc.generateuibe.features.ai.dto.RunAgentInput;
 import com.se203730.mvc.generateuibe.features.ai.dto.RunAgentInput.AgentState;
 import com.se203730.mvc.generateuibe.features.ai.dto.RunAgentInput.ChatMessage;
-import com.se203730.mvc.generateuibe.features.ai.repository.AiModelRequestRepository;
 import com.se203730.mvc.generateuibe.features.ai.service.a2ui.A2uiValidator;
 import com.se203730.mvc.generateuibe.features.ai.service.context.AiPromptLibrary;
 import com.se203730.mvc.generateuibe.features.ai.service.context.AssistantConversation;
@@ -90,7 +89,7 @@ public class GenerativeUiService {
     private final AiPromptLibrary library;
     private final A2uiValidator validator;
     private final ProductSearchTool products;
-    private final AiModelRequestRepository modelRequests;
+    private final ModelUsageRecorder usage;
     private final ObjectMapper mapper;
 
     private final PageDataTool pageData;
@@ -104,7 +103,7 @@ public class GenerativeUiService {
     public GenerativeUiService(BedrockClient bedrock, AiPromptLibrary library, A2uiValidator validator,
             ProductSearchTool products, PageDataTool pageData, UiProfileService profiles,
             UserProfileRepository customers, UserSearchHistoryRepository searches,
-            AiModelRequestRepository modelRequests, ObjectMapper mapper, AnswerComposer answers,
+            ModelUsageRecorder usage, ObjectMapper mapper, AnswerComposer answers,
             OrderStatusTool orders, BrandInsightTool brandInsight) {
         this.brandInsight = brandInsight;
         this.answers = answers;
@@ -117,7 +116,7 @@ public class GenerativeUiService {
         this.products = products;
         this.pageData = pageData;
         this.profiles = profiles;
-        this.modelRequests = modelRequests;
+        this.usage = usage;
         this.mapper = mapper;
     }
 
@@ -130,6 +129,16 @@ public class GenerativeUiService {
      *                   Chỉ dùng để lấy dữ liệu của chính khách đó (yêu thích) khi dựng trang.
      */
     public void run(RunAgentInput input, UUID customerId, EventSink sink) throws IOException {
+        // Mọi lần gọi model trong lượt này được ghi kèm runId/threadId để biết một câu hỏi tốn bao nhiêu token.
+        ModelUsageRecorder.begin(input.runId(), input.threadId());
+        try {
+            runTurn(input, customerId, sink);
+        } finally {
+            ModelUsageRecorder.end();
+        }
+    }
+
+    private void runTurn(RunAgentInput input, UUID customerId, EventSink sink) throws IOException {
         AgentState state = input.state();
         String locale = state != null && "en".equals(state.locale()) ? "en" : "vi";
         List<ChatMessage> messages = input.messages();
@@ -422,6 +431,7 @@ public class GenerativeUiService {
         });
         if (intents.isEmpty() && json.path("intents").size() > 0) intents.add("INQUIRE_POLICY");
         JsonNode slots = json.path("slots").isObject() ? json.path("slots") : mapper.createObjectNode();
+        log.debug("AI intent {} slots {}", intents, slots);
         if (slots instanceof ObjectNode object) {
             if (object.path("product_name").isString()) object.put("product_name", ProductSearchTool.searchTerm(object.path("product_name").asString()));
             if (object.path("product_names").isArray()) {
@@ -498,9 +508,11 @@ public class GenerativeUiService {
             result = findProducts(intent, keywords, attributes, sort, locale, browseNewest ? 8 : 12);
         }
 
+        String fallbackNote = AgentRules.fallbackNote(result);
         // Điều kiện khách nêu thêm: kiêng/dị ứng (loại hẳn), chi phí thấp, muốn giá sỉ theo số lượng.
         result = withNeeds(result, intent, locale);
-        String needsNote = AgentRules.needsNote(result, intent, locale);
+        String needsNote = String.join(" ", java.util.stream.Stream.of(fallbackNote,
+                AgentRules.needsNote(result, intent, locale)).filter(note -> !note.isBlank()).toList());
         boolean grounded = AgentRules.wantsGroundedAnswer(intent, latest);
         if (result.resultCount() == 0) {
             if (!AgentRules.excludes(intent).isEmpty()) {
@@ -1318,19 +1330,23 @@ public class GenerativeUiService {
         }
         String sort = AgentRules.effectiveSort(intent, latest);
         AttributeQuery attributes = AgentRules.attributes(intent, keywords);
-        PageDataTool.PageData data = NutritionCriteria.parse(latest).active()
+        boolean nutrition = NutritionCriteria.parse(latest).active();
+        SearchResult found = nutrition ? null
+                : needsRecommendation(intent, latest) ? recommendProducts(intent, latest, keywords, attributes, locale)
+                : keywords.isEmpty() && attributes == null ? null
+                : findProducts(intent, keywords, attributes, sort, locale, 12);
+        String fallbackNote = found == null ? "" : AgentRules.fallbackNote(found);
+        PageDataTool.PageData data = nutrition
                 ? pageData.build(products.searchNutrition(latest, keywords, locale), locale, recommendationOwner, profile)
-                : needsRecommendation(intent, latest)
-                ? pageData.build(withNeeds(recommendProducts(intent, latest, keywords, attributes, locale), intent, locale), locale, recommendationOwner, profile)
-                : keywords.isEmpty() && attributes == null
+                : found == null
                 ? pageData.build(keywords, sort, locale, recommendationOwner, profile)
-                : pageData.build(withNeeds(findProducts(intent, keywords, attributes, sort, locale, 12), intent, locale), locale, recommendationOwner,
-                        profile);
+                : pageData.build(withNeeds(found, intent, locale), locale, recommendationOwner, profile);
         boolean focused = !AgentRules.isGeneralBrowse(latest) && !(intent.intents().contains("CHECK_PROMOTIONS") && keywords.isEmpty());
         if (focused && data.lists().getOrDefault("/products", 0) == 0) {
             noMatches(sink, locale, NutritionCriteria.parse(latest).active());
             return;
         }
+        if (!fallbackNote.isBlank()) sendText(sink, fallbackNote);
         boolean home = !focused && state != null && "home".equals(state.placement());
         if (home) data = AgentRules.homeOnly(data);
         Map<String, Object> summary = new LinkedHashMap<>(focused ? Map.of() : data.summary());
@@ -1622,7 +1638,15 @@ public class GenerativeUiService {
                 result.path("product_ids").forEach(id -> { if (id.isString()) ids.add(id.asString()); });
             }
             record(reply, "SUCCEEDED", null);
-            return products.select(candidates, ids, latest);
+            SearchResult selected = products.select(candidates, ids, latest);
+            if (selected.resultCount() == 0 && candidateQueries != null && candidates.resultCount() > 0) {
+                // Ứng viên tìm từ chính candidate_queries của bước ý định; model không chọn món nào thì vẫn cho xem
+                // các món đầu thay vì báo "không có", kèm câu nói rõ đây là gợi ý gần đúng.
+                selected = products.select(candidates, rows.stream().limit(8)
+                        .map(row -> (String) row.get("productId")).toList(), latest);
+                selected.summary().put("fallbackNote", AgentRules.recommendFallbackNote(locale));
+            }
+            return selected;
         } catch (RuntimeException exception) {
             return products.select(candidates, List.of(), latest);
         }
@@ -1651,7 +1675,14 @@ public class GenerativeUiService {
             return products.similar(keywords.get(0), locale, size);
         }
         if (attributes != null) {
-            return products.searchByAttributes(attributes, locale, size);
+            SearchResult byAttributes = products.searchByAttributes(attributes, locale, size);
+            if (byAttributes.resultCount() > 0 || keywords.isEmpty()) return byAttributes;
+            // "Phô mai giàu canxi": chưa món nào ghi rõ canxi thì vẫn cho xem phô mai, nói rõ là chưa có số liệu đó.
+            SearchResult named = products.withFacts(products.search(keywords, sort, size, locale), locale, 12);
+            if (named.resultCount() > 0) {
+                named.summary().put("fallbackNote", AgentRules.attributeFallbackNote(attributes, keywords, locale));
+            }
+            return named;
         }
         if (intent.intents().contains("COMPARE_PRODUCTS") && keywords.size() > 1) {
             return products.compareRepresentatives(keywords, sort, locale);
@@ -1706,26 +1737,18 @@ public class GenerativeUiService {
 
     /** Gọi Bedrock một lượt; lỗi thì ghi FAILED kèm bước (INTENT/UI/PAGE/ANSWER) rồi ném tiếp cho nơi gọi fallback. */
     private ModelReply callModel(String system, String user, int maxTokens, float temperature, String stage) {
+        ModelUsageRecorder.stage(stage);
         try {
             return bedrock.converse(system, user, maxTokens, temperature);
         } catch (RuntimeException exception) {
-            String code = (stage + "_" + exception.getClass().getSimpleName());
-            modelRequests.record(bedrock.modelId(), "FAILED", null, null, null,
-                    code.length() > 100 ? code.substring(0, 100) : code);
+            usage.record(null, "FAILED", stage + "_" + exception.getClass().getSimpleName());
             throw exception;
         }
     }
 
     /** Ghi token/thời gian/kết quả của một lượt gọi vào ai_model_requests; lỗi ghi log không được làm hỏng request. */
     private void record(ModelReply reply, String status, String errorCode) {
-        try {
-            modelRequests.record(bedrock.modelId(), status,
-                    reply.inputTokens() == null ? null : reply.inputTokens().longValue(),
-                    reply.outputTokens() == null ? null : reply.outputTokens().longValue(), reply.durationMs(),
-                    errorCode);
-        } catch (RuntimeException exception) {
-            log.warn("Could not record AI model request: {}", exception.getClass().getSimpleName());
-        }
+        usage.record(reply, status, errorCode);
     }
 
     /** Lấy JSON object đầu tiên trong câu trả lời của model (bỏ chữ thừa/markdown quanh nó); không đọc được thì null. */
