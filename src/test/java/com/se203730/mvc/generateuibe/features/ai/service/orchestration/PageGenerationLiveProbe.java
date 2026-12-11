@@ -17,7 +17,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 @SpringBootTest
 @EnabledIfEnvironmentVariable(named = "AI_LIVE", matches = "1")
 class PageGenerationLiveProbe {
-    private static final List<String> REQUESTS = List.of(
+    /** Mặc định; đặt AI_LIVE_REQUESTS="câu 1|câu 2" để thử câu khác. */
+    private static final List<String> DEFAULT_REQUESTS = List.of(
             "có ba chỉ bò không",
             "so sánh các loại whipping cream",
             "tìm nguyên liệu nấu lẩu thái cho quán",
@@ -30,7 +31,9 @@ class PageGenerationLiveProbe {
 
     @Test
     void generatePages() throws Exception {
-        for (String request : REQUESTS) {
+        String custom = System.getenv("AI_LIVE_REQUESTS");
+        List<String> requests = custom == null || custom.isBlank() ? DEFAULT_REQUESTS : List.of(custom.split("\\|"));
+        for (String request : requests) {
             List<Map<String, Object>> events = new ArrayList<>();
             RunAgentInput input = new RunAgentInput(UUID.randomUUID().toString(), UUID.randomUUID().toString(),
                     List.of(new RunAgentInput.ChatMessage("user", request)),
@@ -40,6 +43,8 @@ class PageGenerationLiveProbe {
             pipeline.run(input, null, events::add);
             Object snapshot = events.stream().filter(event -> "STATE_SNAPSHOT".equals(event.get("type")))
                     .reduce((first, second) -> second).map(event -> event.get("snapshot")).orElse(null);
+            events.stream().filter(event -> "TEXT_MESSAGE_CONTENT".equals(event.get("type")))
+                    .forEach(event -> System.out.println("PROBE TEXT | " + event.get("delta")));
             System.out.println("PROBE | " + request + " | " + (System.currentTimeMillis() - started) + "ms | "
                     + snapshot);
         }

@@ -431,6 +431,7 @@ public class GenerativeUiService {
         });
         if (intents.isEmpty() && json.path("intents").size() > 0) intents.add("INQUIRE_POLICY");
         JsonNode slots = json.path("slots").isObject() ? json.path("slots") : mapper.createObjectNode();
+        log.debug("AI intent {} slots {}", intents, slots);
         if (slots instanceof ObjectNode object) {
             if (object.path("product_name").isString()) object.put("product_name", ProductSearchTool.searchTerm(object.path("product_name").asString()));
             if (object.path("product_names").isArray()) {
@@ -507,9 +508,11 @@ public class GenerativeUiService {
             result = findProducts(intent, keywords, attributes, sort, locale, browseNewest ? 8 : 12);
         }
 
+        String fallbackNote = AgentRules.fallbackNote(result);
         // Điều kiện khách nêu thêm: kiêng/dị ứng (loại hẳn), chi phí thấp, muốn giá sỉ theo số lượng.
         result = withNeeds(result, intent, locale);
-        String needsNote = AgentRules.needsNote(result, intent, locale);
+        String needsNote = String.join(" ", java.util.stream.Stream.of(fallbackNote,
+                AgentRules.needsNote(result, intent, locale)).filter(note -> !note.isBlank()).toList());
         boolean grounded = AgentRules.wantsGroundedAnswer(intent, latest);
         if (result.resultCount() == 0) {
             if (!AgentRules.excludes(intent).isEmpty()) {
@@ -1327,19 +1330,23 @@ public class GenerativeUiService {
         }
         String sort = AgentRules.effectiveSort(intent, latest);
         AttributeQuery attributes = AgentRules.attributes(intent, keywords);
-        PageDataTool.PageData data = NutritionCriteria.parse(latest).active()
+        boolean nutrition = NutritionCriteria.parse(latest).active();
+        SearchResult found = nutrition ? null
+                : needsRecommendation(intent, latest) ? recommendProducts(intent, latest, keywords, attributes, locale)
+                : keywords.isEmpty() && attributes == null ? null
+                : findProducts(intent, keywords, attributes, sort, locale, 12);
+        String fallbackNote = found == null ? "" : AgentRules.fallbackNote(found);
+        PageDataTool.PageData data = nutrition
                 ? pageData.build(products.searchNutrition(latest, keywords, locale), locale, recommendationOwner, profile)
-                : needsRecommendation(intent, latest)
-                ? pageData.build(withNeeds(recommendProducts(intent, latest, keywords, attributes, locale), intent, locale), locale, recommendationOwner, profile)
-                : keywords.isEmpty() && attributes == null
+                : found == null
                 ? pageData.build(keywords, sort, locale, recommendationOwner, profile)
-                : pageData.build(withNeeds(findProducts(intent, keywords, attributes, sort, locale, 12), intent, locale), locale, recommendationOwner,
-                        profile);
+                : pageData.build(withNeeds(found, intent, locale), locale, recommendationOwner, profile);
         boolean focused = !AgentRules.isGeneralBrowse(latest) && !(intent.intents().contains("CHECK_PROMOTIONS") && keywords.isEmpty());
         if (focused && data.lists().getOrDefault("/products", 0) == 0) {
             noMatches(sink, locale, NutritionCriteria.parse(latest).active());
             return;
         }
+        if (!fallbackNote.isBlank()) sendText(sink, fallbackNote);
         boolean home = !focused && state != null && "home".equals(state.placement());
         if (home) data = AgentRules.homeOnly(data);
         Map<String, Object> summary = new LinkedHashMap<>(focused ? Map.of() : data.summary());
@@ -1631,7 +1638,15 @@ public class GenerativeUiService {
                 result.path("product_ids").forEach(id -> { if (id.isString()) ids.add(id.asString()); });
             }
             record(reply, "SUCCEEDED", null);
-            return products.select(candidates, ids, latest);
+            SearchResult selected = products.select(candidates, ids, latest);
+            if (selected.resultCount() == 0 && candidateQueries != null && candidates.resultCount() > 0) {
+                // Ứng viên tìm từ chính candidate_queries của bước ý định; model không chọn món nào thì vẫn cho xem
+                // các món đầu thay vì báo "không có", kèm câu nói rõ đây là gợi ý gần đúng.
+                selected = products.select(candidates, rows.stream().limit(8)
+                        .map(row -> (String) row.get("productId")).toList(), latest);
+                selected.summary().put("fallbackNote", AgentRules.recommendFallbackNote(locale));
+            }
+            return selected;
         } catch (RuntimeException exception) {
             return products.select(candidates, List.of(), latest);
         }
@@ -1660,7 +1675,14 @@ public class GenerativeUiService {
             return products.similar(keywords.get(0), locale, size);
         }
         if (attributes != null) {
-            return products.searchByAttributes(attributes, locale, size);
+            SearchResult byAttributes = products.searchByAttributes(attributes, locale, size);
+            if (byAttributes.resultCount() > 0 || keywords.isEmpty()) return byAttributes;
+            // "Phô mai giàu canxi": chưa món nào ghi rõ canxi thì vẫn cho xem phô mai, nói rõ là chưa có số liệu đó.
+            SearchResult named = products.withFacts(products.search(keywords, sort, size, locale), locale, 12);
+            if (named.resultCount() > 0) {
+                named.summary().put("fallbackNote", AgentRules.attributeFallbackNote(attributes, keywords, locale));
+            }
+            return named;
         }
         if (intent.intents().contains("COMPARE_PRODUCTS") && keywords.size() > 1) {
             return products.compareRepresentatives(keywords, sort, locale);

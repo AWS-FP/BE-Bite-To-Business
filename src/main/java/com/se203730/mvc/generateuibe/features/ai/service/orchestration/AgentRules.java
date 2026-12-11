@@ -305,6 +305,33 @@ final class AgentRules {
     }
 
     /** Câu nói thêm sau kết quả: đã loại món nào, món nào chưa rõ thành phần, đã ưu tiên gì. */
+    /** Câu giải thích khi kết quả là phương án dự phòng (xem fallbackNote trong summary); rỗng nếu không có. */
+    static String fallbackNote(SearchResult result) {
+        Object note = result.summary().get("fallbackNote");
+        return note instanceof String text ? text : "";
+    }
+
+    static String attributeFallbackNote(AttributeQuery attributes, List<String> keywords, String locale) {
+        List<String> asked = new ArrayList<>();
+        for (List<String> group : java.util.Arrays.asList(attributes.origin(), attributes.storage(),
+                attributes.contains(), attributes.nutrient(), attributes.compliance())) {
+            if (group != null && !group.isEmpty()) asked.add(group.get(0));
+        }
+        String what = String.join(", ", asked);
+        String product = String.join(", ", keywords);
+        return "en".equals(locale)
+                ? "No " + product + " in the catalog has documented " + what + " yet, so I can't confirm that. "
+                    + "Here are the " + product + " products available; check each product's details."
+                : "Chưa có " + product + " nào ghi rõ thông tin " + what + " nên mình chưa xác nhận được. "
+                    + "Đây là các " + product + " hiện có, bạn xem thông tin từng món nhé.";
+    }
+
+    static String recommendFallbackNote(String locale) {
+        return "en".equals(locale)
+                ? "I couldn't find an exact fit, so here are the closest products in the catalog."
+                : "Mình chưa tìm được món khớp hẳn yêu cầu, đây là các món gần nhất trong danh mục.";
+    }
+
     static String needsNote(SearchResult result, Intent intent, String locale) {
         boolean en = "en".equals(locale);
         List<String> notes = new ArrayList<>();
