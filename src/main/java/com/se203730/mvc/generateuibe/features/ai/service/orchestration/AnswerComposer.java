@@ -2,7 +2,6 @@ package com.se203730.mvc.generateuibe.features.ai.service.orchestration;
 
 import com.se203730.mvc.generateuibe.features.ai.client.BedrockClient;
 import com.se203730.mvc.generateuibe.features.ai.client.BedrockClient.ModelReply;
-import com.se203730.mvc.generateuibe.features.ai.repository.AiModelRequestRepository;
 import com.se203730.mvc.generateuibe.features.ai.service.context.AiPromptLibrary;
 import com.se203730.mvc.generateuibe.features.ai.service.context.ShoppingResponsePolicy;
 import com.se203730.mvc.generateuibe.features.customer.dto.response.ReviewPageResponse;
@@ -69,15 +68,15 @@ public class AnswerComposer {
     private final BedrockClient bedrock;
     private final AiPromptLibrary library;
     private final ReviewService reviews;
-    private final AiModelRequestRepository modelRequests;
+    private final ModelUsageRecorder usage;
     private final ObjectMapper mapper;
 
     public AnswerComposer(BedrockClient bedrock, AiPromptLibrary library, ReviewService reviews,
-            AiModelRequestRepository modelRequests, ObjectMapper mapper) {
+            ModelUsageRecorder usage, ObjectMapper mapper) {
         this.bedrock = bedrock;
         this.library = library;
         this.reviews = reviews;
-        this.modelRequests = modelRequests;
+        this.usage = usage;
         this.mapper = mapper;
     }
 
@@ -128,6 +127,7 @@ public class AnswerComposer {
         String problem = problem(text, sources + "\n" + question);
         log(reply, problem == null ? "SUCCEEDED" : "FAILED", problem);
         if (problem != null) {
+        ModelUsageRecorder.stage("ANSWER");
             log.info("Grounded answer rejected: {}", problem);
             return Optional.empty();
         }
@@ -211,14 +211,6 @@ public class AnswerComposer {
     }
 
     private void log(ModelReply reply, String status, String errorCode) {
-        try {
-            String code = errorCode != null && errorCode.length() > 100 ? errorCode.substring(0, 100) : errorCode;
-            modelRequests.record(bedrock.modelId(), status,
-                    reply == null || reply.inputTokens() == null ? null : reply.inputTokens().longValue(),
-                    reply == null || reply.outputTokens() == null ? null : reply.outputTokens().longValue(),
-                    reply == null ? null : reply.durationMs(), code);
-        } catch (RuntimeException exception) {
-            log.warn("Could not record AI answer request: {}", exception.getClass().getSimpleName());
-        }
+        usage.record(reply, status, errorCode);
     }
 }

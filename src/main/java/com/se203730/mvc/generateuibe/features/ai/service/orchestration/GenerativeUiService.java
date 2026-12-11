@@ -13,7 +13,6 @@ import com.se203730.mvc.generateuibe.features.ai.client.BedrockClient.ModelReply
 import com.se203730.mvc.generateuibe.features.ai.dto.RunAgentInput;
 import com.se203730.mvc.generateuibe.features.ai.dto.RunAgentInput.AgentState;
 import com.se203730.mvc.generateuibe.features.ai.dto.RunAgentInput.ChatMessage;
-import com.se203730.mvc.generateuibe.features.ai.repository.AiModelRequestRepository;
 import com.se203730.mvc.generateuibe.features.ai.service.a2ui.A2uiValidator;
 import com.se203730.mvc.generateuibe.features.ai.service.context.AiPromptLibrary;
 import com.se203730.mvc.generateuibe.features.ai.service.context.AssistantConversation;
@@ -90,7 +89,7 @@ public class GenerativeUiService {
     private final AiPromptLibrary library;
     private final A2uiValidator validator;
     private final ProductSearchTool products;
-    private final AiModelRequestRepository modelRequests;
+    private final ModelUsageRecorder usage;
     private final ObjectMapper mapper;
 
     private final PageDataTool pageData;
@@ -104,7 +103,7 @@ public class GenerativeUiService {
     public GenerativeUiService(BedrockClient bedrock, AiPromptLibrary library, A2uiValidator validator,
             ProductSearchTool products, PageDataTool pageData, UiProfileService profiles,
             UserProfileRepository customers, UserSearchHistoryRepository searches,
-            AiModelRequestRepository modelRequests, ObjectMapper mapper, AnswerComposer answers,
+            ModelUsageRecorder usage, ObjectMapper mapper, AnswerComposer answers,
             OrderStatusTool orders, BrandInsightTool brandInsight) {
         this.brandInsight = brandInsight;
         this.answers = answers;
@@ -117,7 +116,7 @@ public class GenerativeUiService {
         this.products = products;
         this.pageData = pageData;
         this.profiles = profiles;
-        this.modelRequests = modelRequests;
+        this.usage = usage;
         this.mapper = mapper;
     }
 
@@ -130,6 +129,16 @@ public class GenerativeUiService {
      *                   Chỉ dùng để lấy dữ liệu của chính khách đó (yêu thích) khi dựng trang.
      */
     public void run(RunAgentInput input, UUID customerId, EventSink sink) throws IOException {
+        // Mọi lần gọi model trong lượt này được ghi kèm runId/threadId để biết một câu hỏi tốn bao nhiêu token.
+        ModelUsageRecorder.begin(input.runId(), input.threadId());
+        try {
+            runTurn(input, customerId, sink);
+        } finally {
+            ModelUsageRecorder.end();
+        }
+    }
+
+    private void runTurn(RunAgentInput input, UUID customerId, EventSink sink) throws IOException {
         AgentState state = input.state();
         String locale = state != null && "en".equals(state.locale()) ? "en" : "vi";
         List<ChatMessage> messages = input.messages();
@@ -1706,26 +1715,18 @@ public class GenerativeUiService {
 
     /** Gọi Bedrock một lượt; lỗi thì ghi FAILED kèm bước (INTENT/UI/PAGE/ANSWER) rồi ném tiếp cho nơi gọi fallback. */
     private ModelReply callModel(String system, String user, int maxTokens, float temperature, String stage) {
+        ModelUsageRecorder.stage(stage);
         try {
             return bedrock.converse(system, user, maxTokens, temperature);
         } catch (RuntimeException exception) {
-            String code = (stage + "_" + exception.getClass().getSimpleName());
-            modelRequests.record(bedrock.modelId(), "FAILED", null, null, null,
-                    code.length() > 100 ? code.substring(0, 100) : code);
+            usage.record(null, "FAILED", stage + "_" + exception.getClass().getSimpleName());
             throw exception;
         }
     }
 
     /** Ghi token/thời gian/kết quả của một lượt gọi vào ai_model_requests; lỗi ghi log không được làm hỏng request. */
     private void record(ModelReply reply, String status, String errorCode) {
-        try {
-            modelRequests.record(bedrock.modelId(), status,
-                    reply.inputTokens() == null ? null : reply.inputTokens().longValue(),
-                    reply.outputTokens() == null ? null : reply.outputTokens().longValue(), reply.durationMs(),
-                    errorCode);
-        } catch (RuntimeException exception) {
-            log.warn("Could not record AI model request: {}", exception.getClass().getSimpleName());
-        }
+        usage.record(reply, status, errorCode);
     }
 
     /** Lấy JSON object đầu tiên trong câu trả lời của model (bỏ chữ thừa/markdown quanh nó); không đọc được thì null. */
