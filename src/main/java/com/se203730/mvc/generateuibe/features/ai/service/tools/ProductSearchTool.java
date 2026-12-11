@@ -396,6 +396,94 @@ public class ProductSearchTool {
                 result.query(), String.valueOf(query.get("sort")));
     }
 
+    /**
+     * Áp các điều kiện khách nêu lên kết quả tìm được:
+     * <ul>
+     *   <li>{@code excludes} (dị ứng, kiêng): loại hẳn sản phẩm có từ đó trong tên, quy cách, danh mục, mô tả
+     *       hoặc thông số. Sản phẩm không có mô tả/thông số được đánh dấu {@code ingredientsUnknown};</li>
+     *   <li>{@code preferTierDiscount}: món có giá theo bậc số lượng lên trước;</li>
+     *   <li>{@code lowBudget}: giá thấp lên trước (sau tiêu chí giá bậc nếu có cả hai).</li>
+     * </ul>
+     */
+    public SearchResult applyNeeds(SearchResult result, List<String> excludes, boolean lowBudget,
+            boolean preferTierDiscount, String locale) {
+        boolean exclude = excludes != null && !excludes.isEmpty();
+        if (result.resultCount() == 0 || !exclude && !lowBudget && !preferTierDiscount) {
+            return result;
+        }
+        // Cần mô tả/thông số để biết thành phần, nên lấy facts trước khi lọc.
+        SearchResult source = exclude ? withFacts(result, locale, MAX_PRODUCTS) : result;
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = new ArrayList<>((List<Map<String, Object>>) source.dataModel().get("products"));
+        if (exclude) {
+            List<Map<String, Object>> kept = new ArrayList<>();
+            for (Map<String, Object> row : rows) {
+                if (mentionsAny(productText(row), excludes)) continue;
+                Map<String, Object> copy = new LinkedHashMap<>(row);
+                @SuppressWarnings("unchecked")
+                Map<String, Object> facts = (Map<String, Object>) row.getOrDefault("facts", Map.of());
+                copy.put("ingredientsUnknown", facts.get("description") == null && facts.get("technical") == null);
+                kept.add(copy);
+            }
+            rows = kept;
+        }
+        java.util.Comparator<Map<String, Object>> order = (a, b) -> 0;
+        if (preferTierDiscount) {
+            order = order.thenComparing(row -> !(row.get("priceTiers") instanceof List<?> tiers && tiers.size() > 1));
+        }
+        if (lowBudget) {
+            order = order.thenComparing(ProductSearchTool::effectivePrice,
+                    java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()));
+        }
+        rows.sort(order);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> query = (Map<String, Object>) result.dataModel().get("query");
+        SearchResult filtered = result(rows, result.query(), String.valueOf(query.get("sort")));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> summaries = (List<Map<String, Object>>) filtered.summary().get("products");
+        for (int i = 0; i < rows.size(); i++) {
+            if (rows.get(i).containsKey("ingredientsUnknown")) {
+                summaries.get(i).put("ingredientsUnknown", rows.get(i).get("ingredientsUnknown"));
+            }
+        }
+        if (exclude) filtered.summary().put("excluded", excludes);
+        return filtered;
+    }
+
+    /** Giá khách trả cho 1 đơn vị: giá khuyến mãi nếu đang áp dụng, không thì giá niêm yết. */
+    private static BigDecimal effectivePrice(Map<String, Object> row) {
+        Object price = Boolean.TRUE.equals(row.get("saleActive")) ? row.get("salePrice") : row.get("listPrice");
+        return price instanceof BigDecimal number ? number : null;
+    }
+
+    /** Ghép các chữ có thể nói lên thành phần của sản phẩm. */
+    private static String productText(Map<String, Object> row) {
+        @SuppressWarnings("unchecked")
+        Map<String, Object> facts = (Map<String, Object>) row.getOrDefault("facts", Map.of());
+        List<Object> parts = List.of(String.valueOf(row.get("name")), String.valueOf(row.get("spec")),
+                String.valueOf(facts.get("category")), String.valueOf(facts.get("description")),
+                String.valueOf(facts.get("technical")));
+        return parts.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(" "));
+    }
+
+    /**
+     * Có nhắc tới một trong các từ không. So nguyên chữ có dấu (để "lợn" không trùng "lon" nước); từ không dấu
+     * như "heo", "pork" thì so cả bản đã bỏ dấu — với dị ứng, loại dư an toàn hơn sót.
+     */
+    static boolean mentionsAny(String text, List<String> words) {
+        String lower = text.toLowerCase(java.util.Locale.ROOT);
+        String plain = normalizedWords(text);
+        for (String word : words) {
+            if (word == null || word.isBlank()) continue;
+            String target = word.toLowerCase(java.util.Locale.ROOT).trim();
+            java.util.regex.Pattern exact = java.util.regex.Pattern.compile("(?<![\\p{L}\\p{N}])" + java.util.regex.Pattern.quote(target) + "(?![\\p{L}\\p{N}])");
+            if (exact.matcher(lower).find()) return true;
+            if (target.equals(normalizedWords(target))
+                    && java.util.regex.Pattern.compile("\\b" + java.util.regex.Pattern.quote(target) + "\\b").matcher(plain).find()) return true;
+        }
+        return false;
+    }
+
     /** Chọn một sản phẩm khớp tên cho mỗi đối tượng được so sánh, giữ đúng thứ tự yêu cầu. */
     public SearchResult compareRepresentatives(List<String> terms, String sort, String locale) {
         List<UUID> ids = new ArrayList<>();

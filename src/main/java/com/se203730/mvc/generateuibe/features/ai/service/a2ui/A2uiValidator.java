@@ -42,7 +42,18 @@ public class A2uiValidator {
     private static final Pattern LIST_INDEX = Pattern.compile(
             "^(/products|/favorites|/recentlyViewed|/forYou|/reorder"
                     + "|/home/(?:featured|bestSelling|deepDiscount|topRated|flashSale))/(\\d+)$");
-    private static final Set<String> PAGE_ONLY = Set.of("PageHeader", "Section", "ProductShowcase", "BentoGrid", "ProductMarquee");
+    /** Chỗ ô nhập ghi giá trị khách gõ/chọn; chỉ ô nhập được ghi, component khác chỉ đọc. */
+    private static final Pattern FORM_PATH = Pattern.compile("^/form/[a-zA-Z][a-zA-Z0-9]{0,30}$");
+    /** Một trường số/ngày của sản phẩm; chỉ dùng làm tham số hàm định dạng (formatCurrency, formatNumber…). */
+    private static final Pattern PRODUCT_FIELD = Pattern.compile(
+            "^(/products|/favorites|/recentlyViewed|/forYou|/reorder"
+                    + "|/home/(?:featured|bestSelling|deepDiscount|topRated|flashSale))/(\\d+)"
+                    + "/(listPrice|salePrice|minOrderQuantity|quantityStep|availableQuantity|averageRating"
+                    + "|reviewCount|saleEndsAt|lastQuantity)$");
+    private static final Set<String> INPUTS = Set.of("TextField", "ChoicePicker", "CheckBox");
+    private static final int MAX_CALL_DEPTH = 3;
+    private static final int MAX_CHECKS = 3;
+    private static final Set<String> PAGE_ONLY =Set.of("PageHeader", "Section", "ProductShowcase", "BentoGrid", "ProductMarquee");
     private static final Set<String> PRODUCT_COMPONENTS = Set.of("ProductGrid", "ProductTable", "ProductCarousel", "ProductList", "NutritionTable", "ProductStats", "ProductPriceChart", "ProductCompareCards", "ProductShowcase", "BentoGrid", "ProductMarquee");
     private static final int CHAT_MAX_COMPONENTS = 25;
     private static final int CHAT_MAX_DEPTH = 6;
@@ -63,6 +74,8 @@ public class A2uiValidator {
 
     private final Map<String, ComponentSpec> components = new HashMap<>();
     private final Map<String, JsonNode> actions = new LinkedHashMap<>();
+    /** Hàm được gọi trong JSON ({call, args}) → schema của args. */
+    private final Map<String, JsonNode> functions = new HashMap<>();
     private final Pattern surfaceId;
     private final int maxComponents;
     private final int maxDepth;
@@ -93,6 +106,9 @@ public class A2uiValidator {
         for (JsonNode option : catalog.path("$defs").path("BtbAction").path("oneOf")) {
             JsonNode event = option.path("properties").path("event").path("properties");
             actions.put(event.path("name").path("const").asString(), event.path("context"));
+        }
+        for (Map.Entry<String, JsonNode> entry : catalog.path("functions").properties()) {
+            functions.put(entry.getKey(), entry.getValue().path("properties").path("args"));
         }
         JsonNode contract = library.contract();
         this.surfaceId = Pattern.compile(contract.path("surface").path("idPattern").asString());
@@ -235,6 +251,13 @@ public class A2uiValidator {
                 }
             } else if ("child".equals(key)) {
                 linkChild(id, value.asString(""), byId, parent, errors);
+            } else if (INPUTS.contains(type) && "value".equals(key)) {
+                // Ô nhập chỉ được ghi vào /form/*, không ghi đè dữ liệu sản phẩm/giá.
+                if (!isBinding(value) || !FORM_PATH.matcher(value.path("path").asString("")).matches()) {
+                    errors.add(id + ".value phải bind {\"path\": \"/form/<tên>\"}");
+                }
+            } else if ("checks".equals(key)) {
+                checkChecks(id + ".checks", value, lists, errors);
             } else if (spec.props().get(key) != null) {
                 if ("product".equals(key) && !LIST_INDEX.matcher(value.path("path").asString("")).matches()) {
                     errors.add(id + ": product phải bind một phần tử của danh sách sản phẩm");
@@ -329,6 +352,10 @@ public class A2uiValidator {
             return;
         }
         String ref = schema.path("$ref").asString("");
+        if (ref.contains("/Dynamic") && isCall(value)) {
+            checkCall(where, value, lists, errors, 1);
+            return;
+        }
         if (ref.endsWith("DataBinding") && !isBinding(value)) {
             errors.add(where + " phải là {\"path\": ...}");
             return;
@@ -345,7 +372,105 @@ public class A2uiValidator {
             checkBinding(where, key, value.path("path").asString(""), lists, errors);
         }
         if (ref.endsWith("BtbAction")) {
-            checkAction(where, value, errors);
+            checkAction(where, value, lists, errors);
+        }
+    }
+
+    /**
+     * Gọi hàm trong JSON ({call, args}): hàm phải có trong catalog, đủ tham số bắt buộc, không có tham số lạ.
+     * Tham số là literal, binding hoặc một lần gọi hàm khác (lồng tối đa 3 tầng). Tiền phải lấy từ data model.
+     */
+    private void checkCall(String where, JsonNode value, Map<String, Integer> lists, List<String> errors, int depth) {
+        String name = value.path("call").asString("");
+        JsonNode argsSchema = functions.get(name);
+        if (argsSchema == null) {
+            errors.add(where + " gọi hàm không cho phép: " + name);
+            return;
+        }
+        if (depth > MAX_CALL_DEPTH) {
+            errors.add(where + " lồng hàm quá " + MAX_CALL_DEPTH + " tầng");
+            return;
+        }
+        for (Map.Entry<String, JsonNode> entry : value.properties()) {
+            if (!Set.of("call", "args", "returnType").contains(entry.getKey())) {
+                errors.add(where + " có khóa lạ: " + entry.getKey());
+            }
+        }
+        JsonNode args = value.path("args");
+        if (!args.isObject()) {
+            errors.add(where + " thiếu args");
+            return;
+        }
+        for (JsonNode required : argsSchema.path("required")) {
+            if (!args.has(required.asString())) {
+                errors.add(where + " thiếu tham số " + required.asString());
+            }
+        }
+        // Tiền VND không có số lẻ; mặc định SDK hiện ",00".
+        if ("formatCurrency".equals(name) && args.path("decimals").asInt(-1) != 0) {
+            errors.add(where + " formatCurrency phải có decimals: 0");
+        }
+        // Ô nhập ghi chuỗi; numeric của SDK chỉ nhận số nên luôn báo sai. Dùng regex cho số khách gõ.
+        if ("numeric".equals(name) && FORM_PATH.matcher(args.path("value").path("path").asString("")).matches()) {
+            errors.add(where + " numeric không dùng được cho ô nhập; dùng regex (vd ^[1-9][0-9]{0,4}$)");
+        }
+        for (Map.Entry<String, JsonNode> entry : args.properties()) {
+            String arg = entry.getKey();
+            JsonNode argValue = entry.getValue();
+            String at = where + "." + name + "." + arg;
+            if (!argsSchema.path("properties").has(arg)) {
+                errors.add(at + " là tham số lạ");
+            } else if (isCall(argValue)) {
+                checkCall(at, argValue, lists, errors, depth + 1);
+            } else if (isBinding(argValue)) {
+                checkArgBinding(at, argValue.path("path").asString(""), lists, errors);
+            } else if ("formatCurrency".equals(name) && "value".equals(arg)) {
+                errors.add(at + " phải bind giá từ data model, không ghi số tiền");
+            } else if ("formatCurrency".equals(name) && "currency".equals(arg) && !"VND".equals(argValue.asString(""))) {
+                errors.add(at + " chỉ được là VND");
+            } else if (argValue.isString() && !"pattern".equals(arg)) {
+                checkText(at, argValue.asString(), errors);
+            } else if (argValue.isString() && argValue.asString().length() > 100) {
+                errors.add(at + " dài quá 100 ký tự");
+            } else if (!argValue.isString() && !argValue.isNumber() && !argValue.isBoolean()) {
+                errors.add(at + " phải là chuỗi, số, boolean, binding hoặc lần gọi hàm");
+            }
+        }
+    }
+
+    /** Tham số hàm được đọc thêm một trường số/ngày của sản phẩm (vd /products/0/listPrice). */
+    private void checkArgBinding(String where, String path, Map<String, Integer> lists, List<String> errors) {
+        Matcher field = PRODUCT_FIELD.matcher(path);
+        if (!field.matches()) {
+            checkBinding(where, "arg", path, lists, errors);
+            return;
+        }
+        Integer count = lists.get(field.group(1));
+        if (count == null || Integer.parseInt(field.group(2)) >= count) {
+            errors.add(where + " trỏ tới sản phẩm không tồn tại: " + path);
+        }
+    }
+
+    /** checks của Button/ô nhập: tối đa 3 điều kiện, mỗi cái là hàm/binding kèm câu báo lỗi ngắn. */
+    private void checkChecks(String where, JsonNode value, Map<String, Integer> lists, List<String> errors) {
+        if (!value.isArray() || value.isEmpty() || value.size() > MAX_CHECKS) {
+            errors.add(where + " phải là mảng 1–" + MAX_CHECKS + " điều kiện");
+            return;
+        }
+        for (JsonNode check : value) {
+            JsonNode condition = check.path("condition");
+            if (!check.isObject() || check.size() != 2 || !check.path("message").isString()) {
+                errors.add(where + " mỗi phần tử chỉ gồm condition và message");
+                continue;
+            }
+            checkText(where + ".message", check.path("message").asString(), errors);
+            if (isCall(condition)) {
+                checkCall(where + ".condition", condition, lists, errors, 1);
+            } else if (isBinding(condition)) {
+                checkBinding(where + ".condition", "condition", condition.path("path").asString(""), lists, errors);
+            } else {
+                errors.add(where + ".condition phải là lần gọi hàm hoặc binding");
+            }
         }
     }
 
@@ -364,6 +489,10 @@ public class A2uiValidator {
         JsonNode items = schema.path("items");
         Set<String> seen = new HashSet<>();
         for (JsonNode item : value) {
+            if ("object".equals(items.path("type").asString(""))) {
+                checkOption(where, item, errors);
+                continue;
+            }
             if (!item.isString()) {
                 errors.add(where + " chỉ chứa chuỗi");
                 continue;
@@ -378,6 +507,19 @@ public class A2uiValidator {
                 errors.add(where + " có phần tử quá dài");
             }
             checkText(where, item.asString(), errors);
+        }
+    }
+
+    /** Lựa chọn của ChoicePicker: {label, value} — label là câu hiển thị, value là mã ngắn được ghi vào /form. */
+    private void checkOption(String where, JsonNode item, List<String> errors) {
+        if (!item.isObject() || item.size() != 2 || !item.path("label").isString() || !item.path("value").isString()) {
+            errors.add(where + " mỗi lựa chọn chỉ gồm label và value là chuỗi");
+            return;
+        }
+        checkText(where + ".label", item.path("label").asString(), errors);
+        String code = item.path("value").asString();
+        if (code.isBlank() || code.length() > 60) {
+            errors.add(where + ".value phải dài 1–60 ký tự");
         }
     }
 
@@ -409,6 +551,9 @@ public class A2uiValidator {
 
     /** Path bind phải nằm trong danh sách cho phép, phần tử /list/N phải tồn tại, danh sách được bind không rỗng. */
     private void checkBinding(String where, String key, String path, Map<String, Integer> lists, List<String> errors) {
+        if (FORM_PATH.matcher(path).matches()) {
+            return;
+        }
         if (!BINDABLE.matcher(path).matches()) {
             errors.add(where + " bind path không cho phép: " + path);
             return;
@@ -427,7 +572,7 @@ public class A2uiValidator {
     }
 
     /** Action phải là event có tên trong allowlist, đủ context bắt buộc, không có context lạ, enum hợp lệ. */
-    private void checkAction(String where, JsonNode value, List<String> errors) {
+    private void checkAction(String where, JsonNode value, Map<String, Integer> lists, List<String> errors) {
         JsonNode event = value.path("event");
         String name = event.path("name").asString("");
         if (value.size() != 1 || !actions.containsKey(name)) {
@@ -445,6 +590,10 @@ public class A2uiValidator {
             JsonNode schema = contextSchema.path("properties").path(entry.getKey());
             if (schema.isMissingNode()) {
                 errors.add(where + " action " + name + " có context lạ: " + entry.getKey());
+            } else if (isBinding(entry.getValue())) {
+                // Vd add_to_cart.quantity lấy số khách nhập ở /form/quantity; FE đọc giá trị lúc bấm.
+                checkBinding(where + ".context." + entry.getKey(), entry.getKey(),
+                        entry.getValue().path("path").asString(""), lists, errors);
             } else if (schema.has("enum") && !contains(schema.path("enum"), entry.getValue())) {
                 errors.add(where + " action " + name + "." + entry.getKey() + " không hợp lệ");
             }
@@ -453,6 +602,10 @@ public class A2uiValidator {
 
     private static boolean isBinding(JsonNode value) {
         return value != null && value.isObject() && value.size() == 1 && value.path("path").isString();
+    }
+
+    private static boolean isCall(JsonNode value) {
+        return value != null && value.isObject() && value.path("call").isString();
     }
 
     private static boolean contains(JsonNode options, JsonNode value) {

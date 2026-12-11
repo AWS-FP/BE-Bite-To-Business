@@ -1,5 +1,9 @@
 package com.se203730.mvc.generateuibe.features.ai.service.orchestration;
 
+import static com.se203730.mvc.generateuibe.features.ai.service.orchestration.GenerativeUiService.*;
+import com.se203730.mvc.generateuibe.features.ai.service.orchestration.GenerativeUiService.Intent;
+import com.se203730.mvc.generateuibe.features.ai.service.orchestration.GenerativeUiService.Route;
+import com.se203730.mvc.generateuibe.features.ai.service.orchestration.GenerativeUiService.WantedItem;
 import java.util.regex.Matcher;
 import com.se203730.mvc.generateuibe.features.ai.dto.RunAgentInput.ChatMessage;
 import com.se203730.mvc.generateuibe.features.ai.service.tools.PageDataTool;
@@ -85,18 +89,26 @@ final class AgentRules {
         return intent.intents().contains("COMPARE_PRODUCTS") || COMPARE_CUE.matcher(normalized(latest)).find();
     }
 
-    static boolean wantsAllStock(String latest) {
-        return ALL_STOCK.matcher(normalized(latest)).find();
+    // Các hàm dưới đây đọc slot do model hiểu trước (khách nói kiểu nào cũng được),
+    // regex chỉ là dự phòng khi model không trả slot.
+
+    /** Khách muốn lấy hết số lượng còn trong kho: slot quantity_mode=all_available, hoặc câu khớp ALL_STOCK. */
+    static boolean wantsAllStock(Intent intent, String latest) {
+        return "all_available".equals(slot(intent, "quantity_mode")) || ALL_STOCK.matcher(normalized(latest)).find();
     }
 
+    /** Khách muốn đặt các món trong danh sách yêu thích của mình: slot source=favorites, hoặc regex. */
     static boolean wantsFavoritesOrder(Intent intent, String latest) {
         String text = normalized(latest);
-        return FAVORITES.matcher(text).find() && !POPULAR.matcher(text).find()
-                && (wantsQuickOrder(intent) || ORDER_VERB.matcher(text).find());
+        boolean favorites = "favorites".equals(slot(intent, "source"))
+                || FAVORITES.matcher(text).find() && !POPULAR.matcher(text).find();
+        return favorites && (wantsQuickOrder(intent) || ORDER_VERB.matcher(text).find());
     }
 
     /** "Mỗi món 2": số lượng cho từng món; không nói thì dùng số lượng chung (nếu có), còn không thì MOQ. */
     static java.math.BigDecimal eachQuantity(Intent intent, String latest) {
+        JsonNode perItem = intent.slots().path("each_quantity");
+        if (perItem.isNumber() && perItem.asDouble() > 0) return perItem.decimalValue();
         Matcher each = EACH_QUANTITY.matcher(normalized(latest));
         if (each.find()) {
             java.math.BigDecimal value = new java.math.BigDecimal(each.group(1));
@@ -276,6 +288,50 @@ final class AgentRules {
     }
 
     /** Câu chữ ngắn đi kèm khối UI trong chat; dựng cố định từ số kết quả, không để model viết số. */
+    /** Từ khách kiêng/dị ứng (slot excludes), vd ["heo", "thịt heo", "pork"]. */
+    static List<String> excludes(Intent intent) {
+        List<String> words = words(intent.slots().path("excludes"));
+        return words == null ? List.of() : words;
+    }
+
+    /** Khách nói chi phí eo hẹp, muốn giá mềm (slot budget=low). */
+    static boolean lowBudget(Intent intent) {
+        return "low".equals(slot(intent, "budget"));
+    }
+
+    /** Khách muốn mua nhiều để được giá sỉ / chiết khấu theo số lượng (slot prefer_tier_discount). */
+    static boolean preferTierDiscount(Intent intent) {
+        return intent.slots().path("prefer_tier_discount").asBoolean(false);
+    }
+
+    /** Câu nói thêm sau kết quả: đã loại món nào, món nào chưa rõ thành phần, đã ưu tiên gì. */
+    static String needsNote(SearchResult result, Intent intent, String locale) {
+        boolean en = "en".equals(locale);
+        List<String> notes = new ArrayList<>();
+        List<String> excluded = excludes(intent);
+        if (!excluded.isEmpty()) {
+            String words = String.join(", ", excluded);
+            notes.add(en ? "I left out products that mention " + words + "."
+                    : "Mình đã bỏ các sản phẩm có ghi " + words + ".");
+            Object rows = result.summary().get("products");
+            long unknown = rows instanceof List<?> list ? list.stream()
+                    .filter(row -> row instanceof Map<?, ?> map && Boolean.TRUE.equals(map.get("ingredientsUnknown")))
+                    .count() : 0;
+            if (unknown > 0) {
+                notes.add(en ? unknown + " of them have no ingredient details yet, so please check the label before use."
+                        : unknown + " sản phẩm chưa có thông tin thành phần, bạn kiểm tra nhãn trước khi dùng nhé.");
+            }
+        }
+        if (preferTierDiscount(intent)) {
+            notes.add(en ? "Products with bulk-price tiers are listed first."
+                    : "Món có giá sỉ theo số lượng được xếp lên trước.");
+        }
+        if (lowBudget(intent)) {
+            notes.add(en ? "Lower prices come first." : "Giá thấp được xếp lên trước.");
+        }
+        return String.join(" ", notes);
+    }
+
     static String summaryText(SearchResult result, String question, String locale) {
         boolean en = "en".equals(locale);
         if (question != null && !question.isBlank()) {
