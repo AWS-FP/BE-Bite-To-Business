@@ -147,6 +147,12 @@ final class AgentRules {
     }
 
     /** Tên sản phẩm đang hiển thị (ngữ cảnh cho bước dịch), tối đa 20. */
+    /** Khách hỏi về dinh dưỡng (criteria hoặc info_topics có nutrition). */
+    static boolean wantsNutrition(Intent intent) {
+        return words(intent.slots().path("criteria")).contains("nutrition")
+                || words(intent.slots().path("info_topics")).contains("nutrition");
+    }
+
     static List<String> productNames(Map<String, Object> model) {
         List<String> names = new ArrayList<>();
         java.util.ArrayDeque<Object> stack = new java.util.ArrayDeque<>();

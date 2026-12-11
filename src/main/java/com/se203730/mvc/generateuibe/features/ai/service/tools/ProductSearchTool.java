@@ -253,6 +253,7 @@ public class ProductSearchTool {
         List<UUID> itemIds = items.stream().map(row -> UUID.fromString((String) row.get("productId"))).toList();
         knowledge.evidence(itemIds).forEach(row -> evidence.put(row.productId(), row));
         Map<UUID, Map<String, Object>> expiry = shelfLives.describe(itemIds, english);
+        Map<UUID, Map<String, Object>> references = nutritionReferences(itemIds, english);
         for (Map<String, Object> item : items) {
             @SuppressWarnings("unchecked")
             Map<String, Object> facts = (Map<String, Object>) item.get("facts");
@@ -262,6 +263,9 @@ public class ProductSearchTool {
             facts.put("notes", record == null ? (english ? "Product details have not been verified against a source." : "Chi tiết sản phẩm chưa được đối chiếu nguồn.")
                     : pick(english, record.notesVi(), record.notesEn()));
             if (!verified) facts.put("nutrition", List.of());
+            // Số liệu tham khảo theo loại thực phẩm (USDA), tách khỏi nhãn SKU để widget/AI ghi rõ nguồn.
+            Map<String, Object> reference = references.get(UUID.fromString((String) item.get("productId")));
+            if (reference != null) facts.put("nutritionReference", reference);
             // Hạn còn lại của lô đang bán (ngày sản xuất lúc nhập kho + hạn sử dụng theo nhãn).
             facts.put("expiry", expiry.get(UUID.fromString((String) item.get("productId"))));
         }
@@ -269,10 +273,38 @@ public class ProductSearchTool {
         return items;
     }
 
+    private Map<UUID, Map<String, Object>> nutritionReferences(List<UUID> ids, boolean english) {
+        Map<UUID, Map<String, Object>> result = new LinkedHashMap<>();
+        for (var row : knowledge.nutritionReferences(ids)) {
+            Map<String, Object> reference = result.computeIfAbsent(row.productId(), ignored -> {
+                Map<String, Object> value = new LinkedHashMap<>();
+                value.put("source", row.source());
+                value.put("fdcId", row.fdcId());
+                value.put("food", english ? row.foodEn() : row.foodVi());
+                value.put("url", row.url());
+                value.put("basis", row.basis());
+                String note = english ? row.noteEn() : row.noteVi();
+                if (note != null) value.put("note", note);
+                value.put("nutrients", new ArrayList<Map<String, Object>>());
+                return value;
+            });
+            Map<String, Object> nutrient = new LinkedHashMap<>();
+            nutrient.put("nutrient", english ? row.nutrientEn() : row.nutrientVi());
+            nutrient.put("amount", row.amount().stripTrailingZeros().toPlainString() + " " + row.unit());
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> nutrients = (List<Map<String, Object>>) reference.get("nutrients");
+            nutrients.add(nutrient);
+        }
+        return result;
+    }
+
     public SearchResult searchNutrition(String request, List<String> keywords, String locale) {
         NutritionCriteria criteria = NutritionCriteria.parse(request);
         Map<UUID, Map<String, Double>> amounts = new LinkedHashMap<>();
-        for (var fact : knowledge.verifiedNutrition()) {
+        // Nhãn đã đối chiếu trước, rồi số liệu tham khảo USDA cho sản phẩm chưa có nhãn đã đối chiếu.
+        var facts = new ArrayList<>(knowledge.verifiedNutrition());
+        facts.addAll(knowledge.referenceNutrition());
+        for (var fact : facts) {
             if (!NutritionCriteria.per100g(fact.basis())) continue;
             Double value = NutritionCriteria.grams(fact.amount());
             if (value == null) continue;
@@ -486,6 +518,14 @@ public class ProductSearchTool {
 
     /** Chọn một sản phẩm khớp tên cho mỗi đối tượng được so sánh, giữ đúng thứ tự yêu cầu. */
     public SearchResult compareRepresentatives(List<String> terms, String sort, String locale) {
+        return compareRepresentatives(terms, sort, locale, false);
+    }
+
+    /**
+     * nutrition=true: mỗi tên món ưu tiên sản phẩm có số liệu dinh dưỡng dùng được (nhãn đã đối chiếu hoặc
+     * tham khảo USDA), vd. "trứng vịt" chọn trứng vịt tươi thay vì trứng bắc thảo chưa có số liệu.
+     */
+    public SearchResult compareRepresentatives(List<String> terms, String sort, String locale, boolean nutrition) {
         List<UUID> ids = new ArrayList<>();
         for (String term : terms.stream().filter(value -> value != null && !value.isBlank()).distinct().limit(8).toList()) {
             SearchResult found = search(List.of(term), sort, 12, locale);
@@ -493,10 +533,20 @@ public class ProductSearchTool {
             List<Map<String, Object>> rows = (List<Map<String, Object>>) found.dataModel().get("products");
             String[] words = normalizedWords(term).split(" ");
             String distinctive = words[words.length - 1];
-            rows.stream().filter(row -> java.util.Arrays.asList(normalizedWords(String.valueOf(row.get("name"))).split(" "))
+            List<UUID> candidates = rows.stream()
+                    .filter(row -> java.util.Arrays.asList(normalizedWords(String.valueOf(row.get("name"))).split(" "))
                             .contains(distinctive))
                     .map(row -> UUID.fromString((String) row.get("productId")))
-                    .filter(id -> !ids.contains(id)).findFirst().ifPresent(ids::add);
+                    .filter(id -> !ids.contains(id)).toList();
+            if (nutrition && candidates.size() > 1) {
+                Set<UUID> withData = new java.util.HashSet<>();
+                knowledge.nutritionReferences(candidates).forEach(row -> withData.add(row.productId()));
+                knowledge.evidence(candidates).stream().filter(row -> row.nutritionVerified())
+                        .forEach(row -> withData.add(row.productId()));
+                candidates = java.util.stream.Stream.concat(candidates.stream().filter(withData::contains),
+                        candidates.stream().filter(id -> !withData.contains(id))).toList();
+            }
+            candidates.stream().findFirst().ifPresent(ids::add);
         }
         return result(byIds(ids, locale), String.join(", ", terms), sort == null ? "relevance" : sort);
     }
@@ -532,6 +582,7 @@ public class ProductSearchTool {
                 summary.put("daysLeft", expiry.get("daysLeft"));
             }
             summary.put("hasNutrition", facts.get("nutrition") instanceof List<?> rows && !rows.isEmpty());
+            summary.put("hasReferenceNutrition", facts.get("nutritionReference") != null);
             summary.put("hasOriginStory", facts.get("originDetail") != null);
             if (item.containsKey("matchedOn")) {
                 summary.put("matchedOn", item.get("matchedOn"));

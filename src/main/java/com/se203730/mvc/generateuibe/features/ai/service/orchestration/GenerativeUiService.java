@@ -1414,7 +1414,16 @@ public class GenerativeUiService {
                 + "<ui_profile>\n" + profilePrompt + "\n</ui_profile>\n"
                 + "<customer>" + (customer ? "CUSTOMER" : "GUEST") + "</customer>\n<surface_id>" + surfaceId
                 + "</surface_id>";
+        // Nói trước điều validator sẽ kiểm, để lần đầu đã đúng thay vì tốn một lượt sửa (~20k token).
+        List<String> required = new ArrayList<>();
+        if (Boolean.TRUE.equals(data.summary().get("comparison"))) required.add("ProductTable bind /products");
+        if (((List<?>) data.summary().getOrDefault("infoTopics", List.of())).contains("nutrition")
+                && data.lists().getOrDefault("/products", 0) > 0) required.add("NutritionTable bind /products");
+        if (!required.isEmpty()) user += "\n<required_components>\n- " + String.join("\n- ", required)
+                + "\n</required_components>";
         String prompt = user;
+        // Gộp lỗi của mọi lần thử: sửa lỗi lần 2 không được làm mất điều kiện đã báo ở lần 1.
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
         for (int attempt = 1; attempt <= 2; attempt++) {
             ModelReply reply;
             try {
@@ -1438,8 +1447,10 @@ public class GenerativeUiService {
             diagnostics.clear();
             diagnostics.addAll(errors);
             log.info("A2UI page validation failed (attempt {}): {}", attempt, errors);
-            prompt = user + "\n\nKết quả trước của bạn chưa hợp lệ:\n- "
-                    + String.join("\n- ", errors.subList(0, Math.min(errors.size(), 12)))
+            seen.addAll(errors);
+            List<String> all = new ArrayList<>(seen);
+            prompt = user + "\n\nKết quả trước của bạn chưa hợp lệ. Trang mới phải thỏa TẤT CẢ các điều kiện sau cùng lúc:\n- "
+                    + String.join("\n- ", all.subList(0, Math.min(all.size(), 12)))
                     + "\nHãy sửa và trả lại đúng một JSON updateComponents.";
         }
         return defaultPageLayout(data, latest, surfaceId);
@@ -1557,8 +1568,17 @@ public class GenerativeUiService {
                 components.add(Map.of("id", "nutrition-section", "component", "Section", "title",
                         en ? "Nutrition from product records" : "Dinh dưỡng từ thông tin sản phẩm", "child", "nutrition"));
                 components.add(Map.of("id", "nutrition", "component", "NutritionTable", "items", Map.of("path", "/products")));
+                if (comparison) {
+                    // Khách hỏi so sánh dinh dưỡng: bảng dinh dưỡng lên trước bảng giá.
+                    children.remove("nutrition-section");
+                    children.add(1, "nutrition-section");
+                }
             }
-            if (!topics.isEmpty()) {
+            // So sánh: bảng đã đủ, không thêm lưới mô tả dài từng món (làm lệch bố cục, che mất phần so sánh).
+            List<String> factTopics = comparison
+                    ? topics.stream().filter(topic -> !"nutrition".equals(topic) && !"description".equals(topic)).toList()
+                    : topics;
+            if (!factTopics.isEmpty()) {
                 children.add("facts-section");
                 components.add(Map.of("id", "facts-section", "component", "Section", "title",
                         en ? "Relevant product details" : "Thông tin liên quan", "child", "facts-grid"));
@@ -1566,9 +1586,10 @@ public class GenerativeUiService {
                 for (int i = 0; i < Math.min(rows.size(), 3); i++) {
                     facts.add("facts-" + i);
                     components.add(Map.of("id", "facts-" + i, "component", "ProductFacts", "product", Map.of("path", "/products/" + i),
-                            "sections", topics, "showProduct", true));
+                            "sections", factTopics, "showProduct", true));
                 }
-                components.add(Map.of("id", "facts-grid", "component", "LayoutGrid", "layout", "thirds", "children", facts));
+                components.add(Map.of("id", "facts-grid", "component", "LayoutGrid", "layout",
+                        facts.size() == 3 ? "thirds" : "equal", "children", facts));
             }
         }
         components.add(0, Map.of("id", "root", "component", "Column", "children", children));
@@ -1685,7 +1706,7 @@ public class GenerativeUiService {
             return named;
         }
         if (intent.intents().contains("COMPARE_PRODUCTS") && keywords.size() > 1) {
-            return products.compareRepresentatives(keywords, sort, locale);
+            return products.compareRepresentatives(keywords, sort, locale, AgentRules.wantsNutrition(intent));
         }
         SearchResult result = products.search(keywords, sort, size, locale);
         if (intent.intents().contains("COMPARE_PRODUCTS") && result.resultCount() > 0) {

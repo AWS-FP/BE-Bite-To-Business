@@ -57,4 +57,12 @@ public class ProductKnowledgeService {
     public List<com.se203730.mvc.generateuibe.features.ecommerce.repository.ProductAttributeSearchRepository.Evidence> evidence(List<java.util.UUID> ids) {
         return repository.evidence(ids);
     }
+
+    public List<ProductAttributeSearchRepository.NutritionRow> referenceNutrition() {
+        return repository.referenceNutrition();
+    }
+
+    public List<ProductAttributeSearchRepository.ReferenceRow> nutritionReferences(List<java.util.UUID> ids) {
+        return repository.nutritionReferences(ids);
+    }
 }
