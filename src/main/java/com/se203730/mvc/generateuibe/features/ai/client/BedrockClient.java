@@ -16,6 +16,8 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClientBuilder;
 import software.amazon.awssdk.services.bedrockruntime.model.ApplyGuardrailResponse;
+import software.amazon.awssdk.services.bedrockruntime.model.CachePointBlock;
+import software.amazon.awssdk.services.bedrockruntime.model.CachePointType;
 import software.amazon.awssdk.services.bedrockruntime.model.ContentBlock;
 import software.amazon.awssdk.services.bedrockruntime.model.GuardrailAction;
 import software.amazon.awssdk.services.bedrockruntime.model.GuardrailContentBlock;
@@ -26,6 +28,7 @@ import software.amazon.awssdk.services.bedrockruntime.model.ConversationRole;
 import software.amazon.awssdk.services.bedrockruntime.model.ConverseResponse;
 import software.amazon.awssdk.services.bedrockruntime.model.Message;
 import software.amazon.awssdk.services.bedrockruntime.model.SystemContentBlock;
+import software.amazon.awssdk.services.bedrockruntime.model.ValidationException;
 import software.amazon.awssdk.services.sts.StsClient;
 import software.amazon.awssdk.services.sts.auth.StsAssumeRoleCredentialsProvider;
 
@@ -47,6 +50,8 @@ public class BedrockClient {
     private final String modelId;
     private final String guardrailId;
     private final String guardrailVersion;
+    /** Bật cache system prompt của Bedrock; tự tắt nếu model/region trả lỗi về cache point. */
+    private volatile boolean promptCache;
 
     /**
      * Bedrock có thể nằm ở tài khoản AWS khác. Khi app.bedrock.assume-role-arn có giá trị, client assume role
@@ -60,8 +65,10 @@ public class BedrockClient {
             @Value("${app.bedrock.external-id:}") String externalId,
             @Value("${app.bedrock.guardrail-id:}") String guardrailId,
             @Value("${app.bedrock.guardrail-version:}") String guardrailVersion,
+            @Value("${app.bedrock.prompt-cache:true}") boolean promptCache,
             Environment environment) {
         this.modelId = modelId;
+        this.promptCache = promptCache;
         this.guardrailId = guardrailId == null ? "" : guardrailId.trim();
         this.guardrailVersion = guardrailVersion == null ? "" : guardrailVersion.trim();
         AwsCredentialsProvider localCredentials = localCredentials(environment);
@@ -175,7 +182,11 @@ public class BedrockClient {
     }
 
     /** Kết quả một lượt gọi model, kèm số token và thời gian để ghi ai_model_requests. */
-    public record ModelReply(String text, Integer inputTokens, Integer outputTokens, long durationMs) {
+    public record ModelReply(String text, Integer inputTokens, Integer outputTokens, long durationMs,
+            Integer cacheReadTokens, Integer cacheWriteTokens) {
+        public ModelReply(String text, Integer inputTokens, Integer outputTokens, long durationMs) {
+            this(text, inputTokens, outputTokens, durationMs, null, null);
+        }
     }
 
     /**
@@ -193,11 +204,17 @@ public class BedrockClient {
                 .role(ConversationRole.USER)
                 .content(ContentBlock.fromText(prompt))
                 .build();
-        ConverseResponse response = client.converse(request -> request
-                .modelId(modelId)
-                .system(SystemContentBlock.fromText(instructions))
-                .messages(message)
-                .inferenceConfig(config -> config.maxTokens(maxTokens).temperature(temperature)));
+        ConverseResponse response;
+        try {
+            response = send(instructions, message, maxTokens, temperature, promptCache);
+        } catch (ValidationException exception) {
+            String detail = exception.getMessage() == null ? "" : exception.getMessage().toLowerCase();
+            if (!promptCache || !detail.contains("cach")) throw exception;
+            // Model/region không nhận cache point: tắt cache cho các lượt sau và gọi lại lượt này không cache.
+            log.warn("Bedrock prompt cache not supported, disabling: {}", exception.getMessage());
+            promptCache = false;
+            response = send(instructions, message, maxTokens, temperature, false);
+        }
 
         if (response.output() == null || response.output().message() == null) {
             throw new IllegalStateException("Bedrock returned no message");
@@ -214,7 +231,27 @@ public class BedrockClient {
         long durationMs = (System.nanoTime() - started) / 1_000_000;
         Integer input = response.usage() == null ? null : response.usage().inputTokens();
         Integer output = response.usage() == null ? null : response.usage().outputTokens();
-        return new ModelReply(text.toString(), input, output, durationMs);
+        Integer cacheRead = response.usage() == null ? null : response.usage().cacheReadInputTokens();
+        Integer cacheWrite = response.usage() == null ? null : response.usage().cacheWriteInputTokens();
+        return new ModelReply(text.toString(), input, output, durationMs, cacheRead, cacheWrite);
+    }
+
+    /**
+     * System prompt (vai trò, nghiệp vụ, catalog) giống hệt nhau giữa các lượt nên đặt cache point ngay sau nó:
+     * trong 5 phút, lượt sau chỉ tính phí đọc cache cho phần này thay vì gửi lại toàn bộ.
+     */
+    private ConverseResponse send(String instructions, Message message, int maxTokens, float temperature,
+            boolean cache) {
+        SystemContentBlock text = SystemContentBlock.fromText(instructions);
+        SystemContentBlock[] system = cache
+                ? new SystemContentBlock[] {text, SystemContentBlock.fromCachePoint(
+                        CachePointBlock.builder().type(CachePointType.DEFAULT).build())}
+                : new SystemContentBlock[] {text};
+        return client.converse(request -> request
+                .modelId(modelId)
+                .system(system)
+                .messages(message)
+                .inferenceConfig(config -> config.maxTokens(maxTokens).temperature(temperature)));
     }
 
     @PreDestroy
