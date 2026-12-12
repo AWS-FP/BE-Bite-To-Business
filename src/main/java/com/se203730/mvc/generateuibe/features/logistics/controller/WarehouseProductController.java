@@ -38,9 +38,15 @@ public class WarehouseProductController {
     private final WarehouseProductService products;
     private final BedrockClient bedrock;
 
+    public record BrandInput(@NotBlank @Size(max = 150) String name) {}
     public record SkuInput(@NotBlank @Size(max = 200) String name, @Size(max = 150) String brand,
                            @Size(max = 200) String category, @Size(max = 200) String spec,
                            @Size(max = 150) String origin, @Size(max = 16) String unit) {}
+
+    @PostMapping("/brands")
+    public ResponseObject<Map<String,UUID>> addBrand(@CurrentUserUUID UUID userId, @Valid @RequestBody BrandInput input) {
+        return new ResponseObject<>(200, "Brand", Map.of("id", products.addBrand(userId, input.name())));
+    }
 
     @PostMapping("/suggest-sku")
     public ResponseObject<Map<String,String>> suggestSku(@CurrentUserUUID UUID userId, @Valid @RequestBody SkuInput input) {

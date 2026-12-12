@@ -90,19 +90,26 @@ public class FinanceReportRepository {
     }
 
     public PageResponse<Customer> customers(MapSqlParameterSource params, int page, int size) {
-        return page(ACTIVITY, """
-                SELECT f.customer_id, concat_ws(' ', u.last_name, u.first_name) AS name,
-                COUNT(*) FILTER (WHERE f.kind = 'ORDER') AS orders,
-                COUNT(*) FILTER (WHERE f.kind = 'COMPLETED') AS completed,
-                COALESCE(SUM(f.amount) FILTER (WHERE f.kind = 'PAYMENT'), 0) AS collected,
-                COALESCE(SUM(f.amount) FILTER (WHERE f.kind = 'REFUND'), 0) AS refunded
-                FROM filtered f JOIN public.users u ON u.id = f.customer_id
-                GROUP BY f.customer_id, u.last_name, u.first_name
-                ORDER BY collected DESC, f.customer_id LIMIT :limit OFFSET :offset
-                """, "SELECT COUNT(DISTINCT customer_id) FROM filtered", params, page, size,
+        return page("""
+                WITH requests AS (
+                    SELECT order_id, created_at FROM public.package_refunds
+                    UNION ALL
+                    SELECT pkg.order_id, r.created_at FROM public.package_returns r
+                    JOIN public.order_packages pkg ON pkg.id = r.order_package_id
+                ), counts AS (
+                    SELECT o.customer_id, COUNT(DISTINCT o.id) AS requested_orders
+                    FROM requests r JOIN public.orders o ON o.id = r.order_id
+                    WHERE r.created_at >= :start AND r.created_at < :end
+                      AND (CAST(:customerId AS uuid) IS NULL OR o.customer_id = CAST(:customerId AS uuid))
+                    GROUP BY o.customer_id
+                )
+                """, """
+                SELECT c.customer_id, concat_ws(' ', u.last_name, u.first_name) AS name, c.requested_orders
+                FROM counts c JOIN public.users u ON u.id = c.customer_id
+                ORDER BY requested_orders DESC, c.customer_id LIMIT :limit OFFSET :offset
+                """, "SELECT COUNT(*) FROM counts", params, page, size,
                 (rs, row) -> new Customer(rs.getObject("customer_id", UUID.class), rs.getString("name"),
-                        rs.getLong("orders"), rs.getLong("completed"), rs.getBigDecimal("collected"),
-                        rs.getBigDecimal("refunded"), rs.getBigDecimal("collected").subtract(rs.getBigDecimal("refunded"))));
+                        rs.getLong("requested_orders")));
     }
 
     private static final String TRANSACTIONS = """
