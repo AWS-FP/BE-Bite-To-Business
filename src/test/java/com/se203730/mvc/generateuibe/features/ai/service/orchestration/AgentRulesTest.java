@@ -30,6 +30,17 @@ class AgentRulesTest {
     }
 
     @Test
+    void emptySlotsDoNotBreakComparisonOrQuickOrder() {
+        // Trang so sánh từ nút "So sánh ngay": chỉ có product_names, không có criteria/info_topics.
+        var compare = intent("[\"COMPARE_PRODUCTS\"]", "{\"product_names\":[\"Bánh Oreo Vani 105g\",\"Bánh Oreo Pie 336g\"]}");
+        assertFalse(AgentRules.wantsNutrition(compare));
+        assertTrue(AgentRules.wantsNutrition(intent("[\"COMPARE_PRODUCTS\"]", "{\"info_topics\":[\"nutrition\"]}")));
+        // Đặt nhanh chỉ có product_name (không có product_names).
+        var order = intent("[\"ADD_TO_CART\"]", "{\"product_name\":\"ba chỉ bò\",\"quantity\":2}");
+        assertEquals(1, AgentRules.wantedItems(order).size());
+    }
+
+    @Test
     void favoritesOrderFromSlot() {
         var slot = intent("[\"ADD_TO_CART\"]", "{\"source\":\"favorites\"}");
         assertTrue(AgentRules.wantsFavoritesOrder(slot, "mua lại mấy món tui hay chọn"));

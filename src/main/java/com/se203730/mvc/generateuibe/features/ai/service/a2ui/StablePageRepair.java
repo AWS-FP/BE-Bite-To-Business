@@ -12,17 +12,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
-/**
- * Sửa bố cục trang AI đã lưu khi dữ liệu đổi (đổi ngôn ngữ mà có sản phẩm ngừng bán) để GIỮ NGUYÊN thiết kế thay vì
- * dựng lại trang khác.
- *
- * <ul>
- *   <li>Binding phần tử {@code /list/N}: đổi sang chỉ số mới; phần tử đã bị bỏ thì bỏ component đó.</li>
- *   <li>Component bind một danh sách nay rỗng thì bỏ.</li>
- *   <li>Bỏ dây chuyền: cha mất {@code child} hoặc hết {@code children} thì bỏ luôn cha (trừ root).</li>
- * </ul>
- * Không còn khối nội dung nào ngoài PageHeader thì trả null để nơi gọi dựng trang mới.
- */
+
 public final class StablePageRepair {
     /** /list/N hoặc /list/N/field (danh sách có thể là /home/bestSelling). */
     private static final Pattern INDEXED = Pattern.compile("^(/[A-Za-z]+(?:/[A-Za-z]+)?)/(\\d+)(/.*)?$");

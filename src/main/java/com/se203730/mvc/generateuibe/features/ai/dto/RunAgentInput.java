@@ -22,8 +22,11 @@ public record RunAgentInput(
         List<@NotNull @Valid ChatMessage> messages,
         @Valid
         AgentState state,
-        /** chat (mặc định): trả lời kèm khối nhỏ; page: AI ghép cả trang thay trang mặc định. */
-        @Pattern(regexp = "chat|page")
+        /**
+         * chat (mặc định): trả lời kèm khối nhỏ; page: AI ghép cả trang thay trang mặc định; moments: các khối nhỏ
+         * trên trang chủ (dữ liệu trước, lời dẫn sau).
+         */
+        @Pattern(regexp = "chat|page|moments")
         String mode,
         @Valid StablePage stablePage) {
 

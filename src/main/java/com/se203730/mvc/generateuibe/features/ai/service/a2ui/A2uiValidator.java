@@ -35,8 +35,13 @@ public class A2uiValidator {
         LIST_PATHS.addAll(PRODUCT_LISTS);
         LIST_PATHS.addAll(OTHER_LISTS.keySet());
     }
+    /**
+     * Các path trong data model mà component được phép đọc. comparison/verdict là đoạn "Nhận xét nhanh" của trang
+     * so sánh: BE soạn và đã kiểm tra số liệu (AnswerComposer), nên được bind thay vì ghi thẳng vào layout
+     * (chữ ghi thẳng bị giới hạn 300 ký tự và cấm số tiền để AI không tự bịa giá).
+     */
     private static final Pattern BINDABLE = Pattern.compile(
-            "^/(query/(text|sort)|resultCount|products|favorites|categories|recentlyViewed|forYou|reorder|orders"
+            "^/(query/(text|sort)|comparison/verdict|resultCount|products|favorites|categories|recentlyViewed|forYou|reorder|orders"
                     + "|home/(featured|bestSelling|deepDiscount|topRated|flashSale|combos|banners|promotions))"
                     + "(/\\d{1,2})?$");
     private static final Pattern LIST_INDEX = Pattern.compile(

@@ -11,6 +11,26 @@ import java.util.UUID;
 /** Read-only storefront discovery queries. No changes to the Ecommerce catalog module. */
 public interface CustomerBrandDiscoveryRepository extends Repository<Brand, UUID> {
 
+    // Only expose public catalog labels, never raw search text.
+    @Query(value = """
+            with terms as (
+                select c.name_vi as label from public.categories c
+                where c.is_active and exists (select 1 from public.products p where p.category_id=c.id and p.is_active)
+                union
+                select c.name_en from public.categories c
+                where c.is_active and exists (select 1 from public.products p where p.category_id=c.id and p.is_active)
+                union
+                select b.name from public.brands b
+                where exists (select 1 from public.products p where p.brand_id=b.id and p.is_active)
+            )
+            select min(t.label) from terms t join public.user_search_history h
+                on lower(t.label)=lower(trim(h.keyword))
+            where h.searched_at >= current_timestamp - interval '30 days'
+            group by lower(t.label) having count(distinct h.user_id) >= 3
+            order by count(distinct h.user_id) desc, lower(t.label) limit 8
+            """, nativeQuery = true)
+    List<String> popularCatalogTerms();
+
     @Query("""
         select p.brandId, p.categoryId, count(p.id)
         from Product p

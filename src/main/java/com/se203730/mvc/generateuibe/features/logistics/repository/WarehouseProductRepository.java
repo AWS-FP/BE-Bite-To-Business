@@ -18,6 +18,17 @@ import java.util.UUID;
 public class WarehouseProductRepository {
     private final NamedParameterJdbcTemplate jdbc;
 
+    public UUID ensureBrand(String name) {
+        var params = Map.of("name", name);
+        jdbc.update("INSERT INTO public.brands(name) VALUES (:name) ON CONFLICT (lower(name)) DO NOTHING", params);
+        return jdbc.queryForObject("SELECT id FROM public.brands WHERE lower(name)=lower(:name)", params, UUID.class);
+    }
+
+    public boolean skuExists(String sku) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM public.products WHERE upper(sku)=:sku)", Map.of("sku", sku), Boolean.class));
+    }
+
     public boolean archive(UUID id) {
         return jdbc.update("UPDATE public.products SET status='ARCHIVED', updated_at=CURRENT_TIMESTAMP WHERE id=:id AND unit_code <> 'COMBO'",
                 new MapSqlParameterSource("id",id)) == 1;
@@ -62,7 +73,9 @@ public class WarehouseProductRepository {
                   p.min_order_quantity as "minOrder",p.vat_rate as vat,p.image_url as "imageUrl",
                   pp.list_price as price,d.net_weight_kg as "netWeight",d.tare_weight_kg as "tareWeight",
                   d.volume_cm3 as volume,d.length_cm as length,d.width_cm as width,d.height_cm as height,
-                  d.technical_content_vi as "technicalVi",d.technical_content_en as "technicalEn",
+                  d.compliance_vat_content_vi as "complianceVi", d.compliance_vat_content_en as "complianceEn",
+                d.origin_content_vi as "originDetailVi", d.origin_content_en as "originDetailEn",
+                d.technical_content_vi as "technicalVi",d.technical_content_en as "technicalEn",
                   d.kitchen_storage_content_vi as "storageVi",d.kitchen_storage_content_en as "storageEn",
                   d.nutrition_basis as "nutritionBasis",d.shelf_life_value as "shelfLifeValue",
                   d.shelf_life_unit as "shelfLifeUnit"
@@ -120,6 +133,8 @@ public class WarehouseProductRepository {
                 .addValue("netWeight", r.netWeight()).addValue("tareWeight", r.tareWeight()).addValue("volume", r.volume())
                 .addValue("length", r.length()).addValue("width", r.width()).addValue("height", r.height())
                 .addValue("technicalVi", r.technicalVi()).addValue("technicalEn", r.technicalEn())
+                .addValue("complianceVi", r.complianceVi()).addValue("complianceEn", r.complianceEn())
+                .addValue("originDetailVi", r.originDetailVi()).addValue("originDetailEn", r.originDetailEn())
                 .addValue("storageVi", r.storageVi()).addValue("storageEn", r.storageEn())
                 .addValue("nutritionBasis", r.trimmedNutritionBasis())
                 .addValue("shelfLifeValue", r.shelfLifeUnitOrNull() == null ? null : r.shelfLifeValue())
@@ -135,8 +150,6 @@ public class WarehouseProductRepository {
                 values (:id, :sku, :category, :brand, :distributor, :nameVi, :nameEn, :descriptionVi, :descriptionEn,
                   :note, :origin, :specVi, :specEn, :unit, :minOrder, :quantityStep, :vat, :imageUrl, :imageId, 'DRAFT')
                 """, p);
-        // Nguồn gốc và "An toàn thực phẩm & VAT" không lưu văn bản: trang sản phẩm ghép từ origin, brand,
-        // distributor và vat_rate để không trùng dữ liệu.
         jdbc.update("""
                 insert into public.product_details (product_id, net_weight_kg, tare_weight_kg, volume_cm3,
                   length_cm, width_cm, height_cm, technical_content_vi, technical_content_en,
@@ -144,7 +157,7 @@ public class WarehouseProductRepository {
                   compliance_vat_content_en, origin_content_vi, origin_content_en, nutrition_basis,
                   shelf_life_value, shelf_life_unit)
                 values (:id, :netWeight, :tareWeight, :volume, :length, :width, :height, :technicalVi,
-                  :technicalEn, :storageVi, :storageEn, null, null, null, null,
+                  :technicalEn, :storageVi, :storageEn, :complianceVi, :complianceEn, :originDetailVi, :originDetailEn,
                   :nutritionBasis, :shelfLifeValue, :shelfLifeUnit)
                 """, p);
         insertNutrition(id, r);
@@ -193,14 +206,16 @@ public class WarehouseProductRepository {
         jdbc.update("""
                 insert into public.product_details(product_id,net_weight_kg,tare_weight_kg,volume_cm3,length_cm,
                   width_cm,height_cm,technical_content_vi,technical_content_en,kitchen_storage_content_vi,
-                  kitchen_storage_content_en,nutrition_basis,shelf_life_value,shelf_life_unit)
+                  kitchen_storage_content_en,compliance_vat_content_vi,compliance_vat_content_en,origin_content_vi,origin_content_en,nutrition_basis,shelf_life_value,shelf_life_unit)
                 values (:id,:netWeight,:tareWeight,:volume,:length,:width,:height,:technicalVi,:technicalEn,
-                  :storageVi,:storageEn,:nutritionBasis,:shelfLifeValue,:shelfLifeUnit)
+                  :storageVi,:storageEn,:complianceVi,:complianceEn,:originDetailVi,:originDetailEn,:nutritionBasis,:shelfLifeValue,:shelfLifeUnit)
                 on conflict (product_id) do update set net_weight_kg=excluded.net_weight_kg,
                   tare_weight_kg=excluded.tare_weight_kg,volume_cm3=excluded.volume_cm3,length_cm=excluded.length_cm,
                   width_cm=excluded.width_cm,height_cm=excluded.height_cm,technical_content_vi=excluded.technical_content_vi,
                   technical_content_en=excluded.technical_content_en,kitchen_storage_content_vi=excluded.kitchen_storage_content_vi,
-                  kitchen_storage_content_en=excluded.kitchen_storage_content_en,nutrition_basis=excluded.nutrition_basis,
+                  kitchen_storage_content_en=excluded.kitchen_storage_content_en,compliance_vat_content_vi=excluded.compliance_vat_content_vi,
+                compliance_vat_content_en=excluded.compliance_vat_content_en,origin_content_vi=excluded.origin_content_vi,
+                origin_content_en=excluded.origin_content_en,nutrition_basis=excluded.nutrition_basis,
                   shelf_life_value=excluded.shelf_life_value,shelf_life_unit=excluded.shelf_life_unit,updated_at=now()
                 """, p);
         if (nutritionChanged) {

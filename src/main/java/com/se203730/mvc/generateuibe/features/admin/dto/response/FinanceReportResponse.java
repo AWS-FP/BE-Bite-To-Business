@@ -17,7 +17,6 @@ public record FinanceReportResponse(LocalDate from, LocalDate to, String group,
     public record Transaction(String id, String kind, Instant time, UUID orderId,
             String orderNumber, UUID customerId, String status, BigDecimal amount,
             String currency, String reference) {}
-    public record Customer(UUID customerId, String name, long orders, long completedOrders,
-            BigDecimal collected, BigDecimal refunded, BigDecimal netCollected) {}
+    public record Customer(UUID customerId, String name, long refundRequestedOrders) {}
 }
 

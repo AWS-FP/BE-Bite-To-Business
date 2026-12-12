@@ -34,6 +34,8 @@ public record CreateWarehouseProductRequest(
         @NotNull @DecimalMin(value = "0", inclusive = false) @Digits(integer = 8, fraction = 2) BigDecimal width,
         @NotNull @DecimalMin(value = "0", inclusive = false) @Digits(integer = 8, fraction = 2) BigDecimal height,
         @NotBlank String technicalVi, @NotBlank String technicalEn,
+        @Size(max = 3000) String complianceVi, @Size(max = 3000) String complianceEn,
+        @Size(max = 3000) String originDetailVi, @Size(max = 3000) String originDetailEn,
         @NotBlank String storageVi, @NotBlank String storageEn,
         // Hạn sử dụng theo nhãn: N ngày/tháng/năm kể từ ngày sản xuất; để trống cả hai nếu chưa xác minh.
         @Min(1) @Max(3650) Integer shelfLifeValue,

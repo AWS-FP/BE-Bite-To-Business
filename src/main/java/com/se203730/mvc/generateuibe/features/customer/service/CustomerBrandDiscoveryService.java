@@ -27,6 +27,10 @@ public class CustomerBrandDiscoveryService {
     private final BrandRepository brands;
     private final CustomerBrandDiscoveryRepository discovery;
 
+    public List<String> popularCatalogTerms() {
+        return discovery.popularCatalogTerms();
+    }
+
     public List<CustomerBrandDirectoryItemResponse> directory() {
         Map<UUID, LinkedHashSet<UUID>> categoriesByBrand = new HashMap<>();
         Map<UUID, Long> countsByBrand = new HashMap<>();

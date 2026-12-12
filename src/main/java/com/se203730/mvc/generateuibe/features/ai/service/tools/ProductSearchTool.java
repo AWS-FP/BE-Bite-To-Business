@@ -38,10 +38,13 @@ public class ProductSearchTool {
     private final ReviewService reviews;
     private final HomePageService home;
     private final ShelfLifeTool shelfLives;
+    private final com.se203730.mvc.generateuibe.features.ecommerce.repository.ProductRepository productRows;
 
     public ProductSearchTool(ProductService products, ProductPricingService pricing,
             ProductKnowledgeService knowledge, ReviewService reviews, HomePageService home,
-            ShelfLifeTool shelfLives) {
+            ShelfLifeTool shelfLives,
+            com.se203730.mvc.generateuibe.features.ecommerce.repository.ProductRepository productRows) {
+        this.productRows = productRows;
         this.products = products;
         this.pricing = pricing;
         this.knowledge = knowledge;
@@ -209,6 +212,51 @@ public class ProductSearchTool {
      * Dùng cho "xem gần đây" và "mua lại": ID đến từ lịch sử của chính khách, còn giá/tồn luôn lấy mới
      * từ ProductService/ProductPricingService. Sản phẩm đã ngừng bán hoặc lỗi thì bỏ qua.
      */
+    /**
+     * Thẻ sản phẩm gọn (tên, quy cách, ảnh, giá, tồn kho) cho nhiều id trong vài câu SQL, giữ thứ tự id; bỏ món
+     * không còn bán. Không kèm facts/đánh giá như {@link #byIds}: dùng cho dải sản phẩm cần hiện nhanh (khối trang chủ).
+     * byIds gọi chi tiết + giá từng món (~1 giây/món với DB ở xa), cards chỉ ~vài trăm ms cho cả danh sách.
+     */
+    public List<Map<String, Object>> cards(List<UUID> ids, String locale) {
+        List<UUID> wanted = ids.stream().distinct().limit(MAX_PRODUCTS).toList();
+        if (wanted.isEmpty()) return List.of();
+        boolean english = "en".equals(locale);
+        Map<UUID, com.se203730.mvc.generateuibe.features.ecommerce.entity.Product> byId = new LinkedHashMap<>();
+        productRows.findAllById(wanted).forEach(product -> byId.put(product.getId(), product));
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (ProductPricingResponse price : pricing.getPricingBatch(wanted)) {
+            var product = byId.get(price.productId());
+            if (product == null) continue;
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("productId", product.getId().toString());
+            item.put("sku", product.getSku());
+            item.put("name", english && product.getNameEn() != null ? product.getNameEn() : product.getNameVi());
+            item.put("spec", english && product.getPackageSpecEn() != null ? product.getPackageSpecEn()
+                    : product.getPackageSpecVi());
+            item.put("origin", product.getOrigin());
+            item.put("unitCode", price.unitCode());
+            item.put("imageUrl", product.getImageUrl());
+            item.put("currency", price.currency());
+            item.put("priceAvailable", price.priceAvailable());
+            item.put("listPrice", price.listPrice());
+            item.put("salePrice", price.salePrice());
+            item.put("saleActive", price.saleActive());
+            item.put("minOrderQuantity", price.minOrderQuantity());
+            item.put("quantityStep", price.quantityStep());
+            item.put("priceTiers", price.priceTiers().stream().map(tier -> {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("minQuantity", tier.minQuantity());
+                row.put("maxQuantity", tier.maxQuantity());
+                row.put("unitPrice", tier.unitPrice());
+                return row;
+            }).toList());
+            item.put("inventoryAvailable", price.inventoryAvailable());
+            item.put("availableQuantity", price.availableQuantity());
+            items.add(item);
+        }
+        return items;
+    }
+
     public List<Map<String, Object>> byIds(List<UUID> ids, String locale) {
         boolean english = "en".equals(locale);
         List<Map<String, Object>> items = new ArrayList<>();
