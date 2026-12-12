@@ -229,6 +229,34 @@ public class PageDataTool {
         return new PageData(dataModel, summary, lists, found.query(), String.valueOf(query.get("sort")), names);
     }
 
+    /**
+     * Một danh sách riêng của khách cho khối nhỏ trên trang chủ (thẻ gọn lấy theo lô, không đọc trang chủ/danh mục):
+     * reorder (mua lại), forYou (dành cho bạn, chỉ khi hồ sơ đủ bằng chứng), recentlyViewed, favorites.
+     */
+    public List<Map<String, Object>> personalList(String slot, UUID customerId, UiProfile profile, String locale) {
+        return switch (slot) {
+            case "reorder" -> reorder.reorderItems(customerId, locale, true);
+            case "forYou" -> search.cards(profile.personalized()
+                    ? profile.interested().stream().filter(id -> !profile.avoided().contains(id)).toList()
+                    : List.of(), locale);
+            case "recentlyViewed" -> search.cards(profile.recentlyViewed(), locale);
+            case "favorites" -> customerId == null ? List.of() : favoriteCards(customerId, locale);
+            default -> List.of();
+        };
+    }
+
+    /** Yêu thích dạng thẻ gọn: lấy id rồi đọc giá theo lô (favorites() gọi giá từng món). */
+    private List<Map<String, Object>> favoriteCards(UUID customerId, String locale) {
+        try {
+            List<UUID> ids = favorites.list(customerId, 0, LIST_LIMIT).content().stream()
+                    .map(FavoriteProductResponse::productId).toList();
+            return search.cards(ids, locale);
+        } catch (RuntimeException exception) {
+            log.warn("Favorites unavailable for home moments: {}", exception.getClass().getSimpleName());
+            return List.of();
+        }
+    }
+
     private static void putList(String path, List<Map<String, Object>> rows, Map<String, Object> summary,
             Map<String, Integer> lists) {
         lists.put(path, rows.size());

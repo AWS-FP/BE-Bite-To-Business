@@ -74,7 +74,7 @@ final class AgentRules {
                     ? java.math.BigDecimal.valueOf(quantity.asDouble()) : null));
         }
         if (items.isEmpty()) {
-            List<String> names = new ArrayList<>(words(intent.slots().path("product_names")));
+            List<String> names = new ArrayList<>(wordList(intent.slots().path("product_names")));
             if (names.isEmpty() && !slot(intent, "product_name").isBlank()) names.add(slot(intent, "product_name"));
             JsonNode quantity = intent.slots().path("quantity");
             for (String name : names) {
@@ -149,8 +149,8 @@ final class AgentRules {
     /** Tên sản phẩm đang hiển thị (ngữ cảnh cho bước dịch), tối đa 20. */
     /** Khách hỏi về dinh dưỡng (criteria hoặc info_topics có nutrition). */
     static boolean wantsNutrition(Intent intent) {
-        return words(intent.slots().path("criteria")).contains("nutrition")
-                || words(intent.slots().path("info_topics")).contains("nutrition");
+        return wordList(intent.slots().path("criteria")).contains("nutrition")
+                || wordList(intent.slots().path("info_topics")).contains("nutrition");
     }
 
     static List<String> productNames(Map<String, Object> model) {
@@ -291,6 +291,12 @@ final class AgentRules {
             });
         }
         return words.isEmpty() ? null : words;
+    }
+
+    /** Như {@link #words} nhưng slot trống trả danh sách rỗng (words trả null để AttributeQuery hiểu là "không lọc"). */
+    static List<String> wordList(JsonNode node) {
+        List<String> words = words(node);
+        return words == null ? List.of() : words;
     }
 
     /** Câu chữ ngắn đi kèm khối UI trong chat; dựng cố định từ số kết quả, không để model viết số. */

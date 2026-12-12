@@ -45,6 +45,10 @@ public class WarehouseProductService {
     }
     public record CreatedProduct(UUID id, String sku, String status) {}
 
+    public boolean skuExists(String sku) {
+        return products.skuExists(sku);
+    }
+
     public record DistributorOption(UUID id, String name) {}
 
     @Transactional(readOnly = true)
@@ -99,7 +103,7 @@ public class WarehouseProductService {
         return image;
     }
 
-    private void requireLogistics(UUID userId) {
+    public void requireLogistics(UUID userId) {
         if (accounts.requireActiveUser(userId).getRole() != UserRole.LOGISTICS_STAFF)
             throw new BusinessException(ErrorCode.ACCESS_DENIED);
     }

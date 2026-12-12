@@ -99,12 +99,14 @@ public class GenerativeUiService {
     private final AnswerComposer answers;
     private final OrderStatusTool orders;
     private final BrandInsightTool brandInsight;
+    private final HomeMomentsService moments;
 
     public GenerativeUiService(BedrockClient bedrock, AiPromptLibrary library, A2uiValidator validator,
             ProductSearchTool products, PageDataTool pageData, UiProfileService profiles,
             UserProfileRepository customers, UserSearchHistoryRepository searches,
             ModelUsageRecorder usage, ObjectMapper mapper, AnswerComposer answers,
-            OrderStatusTool orders, BrandInsightTool brandInsight) {
+            OrderStatusTool orders, BrandInsightTool brandInsight, HomeMomentsService moments) {
+        this.moments = moments;
         this.brandInsight = brandInsight;
         this.answers = answers;
         this.orders = orders;
@@ -144,6 +146,18 @@ public class GenerativeUiService {
         List<ChatMessage> messages = input.messages();
         String latest = messages.get(messages.size() - 1).content().trim();
         String history = AgentRules.history(messages);
+        // Các khối nhỏ trên trang chủ: không đọc câu chữ của khách (FE gửi câu cố định), không phân loại ý định.
+        if ("moments".equals(input.mode())) {
+            boolean personalize = customerId != null && state != null
+                    && Boolean.TRUE.equals(state.personalizationEnabled());
+            if (personalize) {
+                long started = System.nanoTime();
+                UiProfile profile = profiles.profile(customerId, null);
+                log.debug("Home moments profile in {} ms", (System.nanoTime() - started) / 1_000_000);
+                moments.run(customerId, profile, locale, sink);
+            }
+            return;
+        }
         // Câu xã giao (chào, cảm ơn, tạm biệt, hỏi bot làm được gì) trả lời ngay ở cả chatbot lẫn ô tìm kiếm AI.
         String socialReply = AssistantConversation.reply(latest, locale);
         if (socialReply != null) {
@@ -222,7 +236,7 @@ public class GenerativeUiService {
         if (intent.intents().contains("COMPARE_PRODUCTS") || "table".equals(AgentRules.slot(intent, "target_view"))) {
             String subject = AgentRules.slot(intent, "product_name");
             if (subject.isBlank() && !intent.slots().path("product_names").isEmpty())
-                subject = String.join(", ", AgentRules.words(intent.slots().path("product_names")));
+                subject = String.join(", ", AgentRules.wordList(intent.slots().path("product_names")));
             if (subject.isBlank() && state != null && state.lastQuery() != null) subject = state.lastQuery();
             // Câu so sánh thường kèm câu hỏi "cái nào hợp … hơn": trả lời ngắn từ dữ liệu trước khi mở trang bảng.
             String verdict = null;
@@ -1371,8 +1385,26 @@ public class GenerativeUiService {
         String surfaceId = newSurfaceId("page");
         List<String> diagnostics = new ArrayList<>();
         String profilePrompt = profile.personalized() ? json(profile.toPrompt(data.productNames())) : "null";
-        JsonNode components = generatePageComponents(intent, latest, data, preference, profilePrompt,
-                customerId != null, surfaceId, diagnostics);
+        // Trang so sánh: bố cục dựng sẵn từ dữ liệu (ComparisonPageLayout), không nhờ AI xếp.
+        // Các trang khác (hoặc khi bố cục so sánh không hợp lệ) vẫn để AI chọn bố cục như trước.
+        boolean comparisonPage = Boolean.TRUE.equals(summary.get("comparison"))
+                && data.lists().getOrDefault("/products", 0) > 0;
+        JsonNode components = null;
+        if (comparisonPage) {
+            // Đoạn "Nhận xét nhanh" đi trong data model (/comparison/verdict), layout chỉ trỏ tới nó.
+            String verdict = comparisonVerdict(latest, found, data, locale);
+            if (verdict != null) {
+                Map<String, Object> model = new LinkedHashMap<>(data.dataModel());
+                model.put("comparison", Map.of("verdict", verdict));
+                data = new PageDataTool.PageData(model, data.summary(), data.lists(), data.query(), data.sort(),
+                        data.productNames());
+            }
+            components = comparisonLayout(data, verdict != null, locale, surfaceId);
+        }
+        if (components == null) {
+            components = generatePageComponents(intent, latest, data, preference, profilePrompt,
+                    customerId != null, surfaceId, diagnostics);
+        }
         sendSurface(sink, surfaceId, data.dataModel(), components);
         sendLocales(sink, surfaceId, components, data.dataModel(), locale, data.query());
         Map<String, Object> snapshot = new LinkedHashMap<>();
@@ -1388,6 +1420,48 @@ public class GenerativeUiService {
         snapshot.put("profileEvents", profile.evidenceEvents());
         snapshot.put("validationErrors", diagnostics.stream().limit(8).toList());
         sink.send(event("STATE_SNAPSHOT", "snapshot", snapshot));
+    }
+
+    /**
+     * Đoạn "Nhận xét nhanh" cho trang so sánh, soạn bằng đúng hàm trợ lý chat dùng khi khách hỏi so sánh
+     * ({@link AnswerComposer#compose}). Hàm đó tự kiểm tra số liệu với dữ liệu sản phẩm.
+     *
+     * @param found kết quả tìm sản phẩm (null với câu hỏi dinh dưỡng, khi đó dùng dòng trong data model)
+     * @return đoạn nhận xét, hoặc null nếu không soạn được (trang vẫn hiện, chỉ thiếu khối này)
+     */
+    private String comparisonVerdict(String latest, SearchResult found, PageDataTool.PageData data, String locale) {
+        try {
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> rows = (List<Map<String, Object>>) data.dataModel().get("products");
+            // Kèm thông tin mô tả (bảo quản, xuất xứ…) để nhận xét có nội dung, không chỉ nhắc lại giá.
+            List<Map<String, Object>> facts = found == null ? rows : AgentRules.rows(products.withFacts(found, locale, 8));
+            return answers.compose(latest, "", locale, facts, false).orElse(null);
+        } catch (RuntimeException exception) {
+            log.warn("Comparison verdict unavailable: {}", exception.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    /**
+     * Ghép trang so sánh theo bố cục cố định (xem {@link ComparisonPageLayout}) rồi kiểm tra bằng A2uiValidator
+     * như mọi trang AI khác.
+     *
+     * @param hasVerdict data model đã có /comparison/verdict chưa
+     * @return message updateComponents, hoặc null nếu không hợp lệ để nơi gọi quay về cách nhờ AI xếp bố cục
+     */
+    private JsonNode comparisonLayout(PageDataTool.PageData data, boolean hasVerdict, String locale, String surfaceId) {
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) data.dataModel().get("products");
+        @SuppressWarnings("unchecked")
+        List<String> topics = (List<String>) data.summary().getOrDefault("infoTopics", List.of());
+        JsonNode message = updateComponents(surfaceId,
+                ComparisonPageLayout.components(rows, hasVerdict, topics.contains("nutrition"), "en".equals(locale)));
+        List<String> errors = validator.validate(message, data.lists(), true);
+        if (!errors.isEmpty()) {
+            log.warn("Comparison layout rejected, falling back to model layout: {}", errors);
+            return null;
+        }
+        return message;
     }
 
     /**

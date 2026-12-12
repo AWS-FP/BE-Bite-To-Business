@@ -33,11 +33,15 @@ class PageGenerationLiveProbe {
     void generatePages() throws Exception {
         String custom = System.getenv("AI_LIVE_REQUESTS");
         List<String> requests = custom == null || custom.isBlank() ? DEFAULT_REQUESTS : List.of(custom.split("\\|"));
+        // Giống trang /ai mở từ nút "So sánh ngay": view=table, lastQuery = danh sách tên (AI_LIVE_SUBJECT).
+        String subject = System.getenv("AI_LIVE_SUBJECT");
+        boolean table = subject != null && !subject.isBlank();
         for (String request : requests) {
             List<Map<String, Object>> events = new ArrayList<>();
             RunAgentInput input = new RunAgentInput(UUID.randomUUID().toString(), UUID.randomUUID().toString(),
                     List.of(new RunAgentInput.ChatMessage("user", request)),
-                    new RunAgentInput.AgentState("vi", null, null, null, null, null, false, null, null, null),
+                    new RunAgentInput.AgentState("vi", table ? "table" : null, null, table ? subject : null, null, null,
+                            false, null, null, null),
                     "page");
             long started = System.currentTimeMillis();
             pipeline.run(input, null, events::add);
@@ -49,7 +53,7 @@ class PageGenerationLiveProbe {
                     + snapshot);
             // Tóm tắt trang: loại widget, tiêu đề và sản phẩm (kèm có số liệu tham khảo USDA hay không).
             String all = events.toString();
-            var components = java.util.regex.Pattern.compile("component=(\\w+)").matcher(all).results()
+            var components = java.util.regex.Pattern.compile("component\"?[=:]\"?(\\w+)").matcher(all).results()
                     .map(match -> match.group(1)).toList();
             var titles = java.util.regex.Pattern.compile("title=([^,}]+)").matcher(all).results()
                     .map(match -> match.group(1)).distinct().toList();
@@ -59,6 +63,37 @@ class PageGenerationLiveProbe {
                     .matcher(all).results().map(match -> match.group(1)).distinct().toList();
             System.out.println("PROBE PAGE | components=" + components + " | titles=" + titles);
             System.out.println("PROBE PAGE | products=" + products + " | usda=" + references);
+            // Đoạn "Nhận xét nhanh" của trang so sánh (nếu có).
+            java.util.regex.Pattern.compile("verdict=([^}]+)").matcher(all).results()
+                    .forEach(match -> System.out.println("PROBE VERDICT | " + match.group(1)));
+        }
+    }
+
+    /** Khối nhỏ trang chủ (mode moments) cho một Customer: AI_LIVE_CUSTOMER=<uuid>. In thời gian từng event. */
+    @Test
+    void homeMoments() throws Exception {
+        String customer = System.getenv("AI_LIVE_CUSTOMER");
+        if (customer == null || customer.isBlank()) return;
+        for (String locale : List.of("vi", "en")) {
+            long started = System.currentTimeMillis();
+            RunAgentInput input = new RunAgentInput(UUID.randomUUID().toString(), UUID.randomUUID().toString(),
+                    List.of(new RunAgentInput.ChatMessage("user", "Gợi ý trên trang chủ")),
+                    new RunAgentInput.AgentState(locale, null, null, null, null, null, true, null, null, null),
+                    "moments");
+            pipeline.run(input, UUID.fromString(customer), event -> {
+                long at = System.currentTimeMillis() - started;
+                Object value = event.get("value");
+                if ("home_moment".equals(event.get("name"))) {
+                    String all = String.valueOf(value);
+                    var slot = ((Map<?, ?>) value).get("slot");
+                    var components = java.util.regex.Pattern.compile("\"component\":\"(\\w+)\"").matcher(all).results()
+                            .map(match -> match.group(1)).toList();
+                    System.out.println("PROBE MOMENT " + locale + " | " + at + "ms | " + slot + " | " + components);
+                } else if ("moment_captions".equals(event.get("name"))) {
+                    System.out.println("PROBE CAPTIONS " + locale + " | " + at + "ms | " + value);
+                }
+            });
+            System.out.println("PROBE MOMENTS DONE " + locale + " | " + (System.currentTimeMillis() - started) + "ms");
         }
     }
 }

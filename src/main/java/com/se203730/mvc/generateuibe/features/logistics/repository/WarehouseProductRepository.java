@@ -18,6 +18,11 @@ import java.util.UUID;
 public class WarehouseProductRepository {
     private final NamedParameterJdbcTemplate jdbc;
 
+    public boolean skuExists(String sku) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM public.products WHERE upper(sku)=:sku)", Map.of("sku", sku), Boolean.class));
+    }
+
     public boolean archive(UUID id) {
         return jdbc.update("UPDATE public.products SET status='ARCHIVED', updated_at=CURRENT_TIMESTAMP WHERE id=:id AND unit_code <> 'COMBO'",
                 new MapSqlParameterSource("id",id)) == 1;

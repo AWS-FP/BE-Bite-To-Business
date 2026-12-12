@@ -37,6 +37,11 @@ public class ReorderTool {
     }
 
     public List<Map<String, Object>> reorderItems(UUID customerId, String locale) {
+        return reorderItems(customerId, locale, false);
+    }
+
+    /** @param cards true: thẻ gọn lấy theo lô (khối trang chủ), không kèm facts như trang AI. */
+    public List<Map<String, Object>> reorderItems(UUID customerId, String locale, boolean cards) {
         if (customerId == null) {
             return List.of();
         }
@@ -65,7 +70,7 @@ public class ReorderTool {
                         left.getValue().timesOrdered()))
                 .map(Map.Entry::getKey).limit(MAX_PRODUCTS).toList();
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (Map<String, Object> row : products.byIds(ids, locale)) {
+        for (Map<String, Object> row : cards ? products.cards(ids, locale) : products.byIds(ids, locale)) {
             Usage used = usage.get(UUID.fromString((String) row.get("productId")));
             Map<String, Object> item = new LinkedHashMap<>(row);
             item.put("lastQuantity", used.lastQuantity());
