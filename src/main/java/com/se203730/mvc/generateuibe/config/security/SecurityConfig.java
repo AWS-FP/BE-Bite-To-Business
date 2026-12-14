@@ -93,6 +93,7 @@ public class SecurityConfig {
             authorize.requestMatchers(
                 HttpMethod.GET,
                 "/api/catalog/products",
+                "/api/catalog/price-list.pdf",
                 "/api/catalog/products/*",
                 "/api/catalog/products/*/related",
                 "/api/catalog/products/*/pricing"

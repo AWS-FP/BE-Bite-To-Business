@@ -33,7 +33,7 @@ public class ProductRequestService {
     private final ApplicationEventPublisher events;
     private final NotificationEventPublisher notificationEvents;
 
-    public record RequestView(UUID id, UUID customerId, String productName, String referenceUrl,
+    public record RequestView(UUID id, UUID customerId, String contactEmail, String productName, String referenceUrl,
                               String customerNote, String status, Instant createdAt, Instant updatedAt) {}
 
     /** Yêu cầu của khách kèm phản hồi mới nhất của Logistics (nếu có). */
@@ -95,7 +95,7 @@ public class ProductRequestService {
     @Transactional(readOnly = true)
     public Page<RequestView> list(UUID userId, String status, String keyword, int page, int size) {
         requireLogistics(userId);
-        if (status != null && !List.of("PENDING", "REVIEWING", "ADDED", "REJECTED").contains(status)) {
+        if (status != null && !List.of("PENDING", "ADDED", "REJECTED").contains(status)) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
         if (page < 0 || size < 1 || size > 100) {
@@ -112,25 +112,13 @@ public class ProductRequestService {
         return result.map(this::view);
     }
 
-    @Transactional
-    public RequestView startReview(UUID userId, UUID id) {
-        requireLogistics(userId);
-        ProductRequest request = requests.findForUpdate(id)
-                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
-        if (!"PENDING".equals(request.getStatus()) && !"REVIEWING".equals(request.getStatus())) {
-            throw new BusinessException(ErrorCode.CONFLICT);
-        }
-        request.setStatus("REVIEWING");
-        request.setUpdatedAt(clock.now());
-        return view(request);
-    }
 
     @Transactional
     public RequestView respond(UUID userId, UUID id, String decision, String note, UUID productId) {
         requireLogistics(userId);
         ProductRequest request = requests.findForUpdate(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
-        if (!"PENDING".equals(request.getStatus()) && !"REVIEWING".equals(request.getStatus())) {
+        if (!"PENDING".equals(request.getStatus())) {
             throw new BusinessException(ErrorCode.CONFLICT);
         }
         if (!("ADDED".equals(decision) || "REJECTED".equals(decision))
@@ -177,7 +165,7 @@ public class ProductRequestService {
     }
 
     private RequestView view(ProductRequest item) {
-        return new RequestView(item.getId(), item.getCustomerId(), item.getProductName(), item.getReferenceUrl(),
+        return new RequestView(item.getId(), item.getCustomerId(), item.getContactEmail(), item.getProductName(), item.getReferenceUrl(),
                 item.getCustomerNote(), item.getStatus(), item.getCreatedAt(), item.getUpdatedAt());
     }
 

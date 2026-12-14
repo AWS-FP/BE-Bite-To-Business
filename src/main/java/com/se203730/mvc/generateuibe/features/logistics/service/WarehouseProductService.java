@@ -45,6 +45,16 @@ public class WarehouseProductService {
     }
     public record CreatedProduct(UUID id, String sku, String status) {}
 
+    @Transactional
+    public UUID addBrand(UUID userId, String name) {
+        requireLogistics(userId);
+        return products.ensureBrand(name.strip());
+    }
+
+    public boolean skuExists(String sku) {
+        return products.skuExists(sku);
+    }
+
     public record DistributorOption(UUID id, String name) {}
 
     @Transactional(readOnly = true)
@@ -69,17 +79,18 @@ public class WarehouseProductService {
         if (categories.findById(request.categoryId()).filter(c -> c.isActive() && c.getParentId() != null).isEmpty()
                 || !brands.existsById(request.brandId())
                 || !distributors.existsById(request.distributorId())) throw new BusinessException(ErrorCode.INVALID_REQUEST);
-        validateTiers(request);
+        validateTiers(request.tiers(), request.minOrder(), request.price());
         validateFreeTextLength(request);
         validateNutrition(request);
     }
 
-    private void validateTiers(CreateWarehouseProductRequest request) {
-        var tiers = new ArrayList<>(request.tiers());
+    static void validateTiers(List<CreateWarehouseProductRequest.Tier> inputs, BigDecimal moq, BigDecimal price) {
+        var tiers = new ArrayList<>(inputs);
         tiers.sort(Comparator.comparing(CreateWarehouseProductRequest.Tier::min));
         for (int i = 0; i < tiers.size(); i++) {
             var tier = tiers.get(i);
-            if (request.price() == null || tier.price().compareTo(request.price()) > 0 || tier.max() != null && tier.max().compareTo(tier.min()) < 0
+            if (i == 0 && (moq == null || tier.min().compareTo(moq) != 0)
+                    || price == null || tier.price().compareTo(price) > 0 || tier.max() != null && tier.max().compareTo(tier.min()) < 0
                     || i > 0 && (tiers.get(i - 1).max() == null || tiers.get(i - 1).max().compareTo(tier.min()) >= 0)) {
                 throw new BusinessException(ErrorCode.INVALID_REQUEST);
             }
@@ -99,7 +110,7 @@ public class WarehouseProductService {
         return image;
     }
 
-    private void requireLogistics(UUID userId) {
+    public void requireLogistics(UUID userId) {
         if (accounts.requireActiveUser(userId).getRole() != UserRole.LOGISTICS_STAFF)
             throw new BusinessException(ErrorCode.ACCESS_DENIED);
     }
@@ -161,12 +172,17 @@ public class WarehouseProductService {
         if (!Objects.equals(request.distributorId(), existing.get("distributorId")) &&
                 (request.distributorId() == null || !distributors.existsById(request.distributorId())))
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
-        if (!sameTiers(request, existing.get("tiers"))) validateTiers(request);
+        if (!sameTiers(request, existing.get("tiers")) || !sameNumber(request.minOrder(), existing.get("minOrder")))
+            validateTiers(request.tiers(), request.minOrder(), request.price());
         if (request.price() != null && request.tiers().stream().anyMatch(t -> t.price().compareTo(request.price()) > 0))
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         for (var entry : Map.of("descriptionVi", java.util.Optional.ofNullable(request.descriptionVi()),
                 "descriptionEn", java.util.Optional.ofNullable(request.descriptionEn()),
                 "note", java.util.Optional.ofNullable(request.note()),
+                "originDetailVi", java.util.Optional.ofNullable(request.originDetailVi()),
+                "originDetailEn", java.util.Optional.ofNullable(request.originDetailEn()),
+                "complianceVi", java.util.Optional.ofNullable(request.complianceVi()),
+                "complianceEn", java.util.Optional.ofNullable(request.complianceEn()),
                 "storageVi", java.util.Optional.ofNullable(request.storageVi()),
                 "storageEn", java.util.Optional.ofNullable(request.storageEn())).entrySet()) {
             String value = entry.getValue().orElse(null);
@@ -208,7 +224,8 @@ public class WarehouseProductService {
 
     private void validateFreeTextLength(CreateWarehouseProductRequest request) {
         for (String text : new String[]{request.descriptionVi(), request.descriptionEn(), request.note(),
-                request.storageVi(), request.storageEn()}) {
+                request.storageVi(), request.storageEn(), request.originDetailVi(), request.originDetailEn(),
+                request.complianceVi(), request.complianceEn()}) {
             if (text != null && !text.isBlank() && text.strip().split("\\s+").length > MAX_TEXT_WORDS) {
                 throw new BusinessException(ErrorCode.INVALID_REQUEST);
             }

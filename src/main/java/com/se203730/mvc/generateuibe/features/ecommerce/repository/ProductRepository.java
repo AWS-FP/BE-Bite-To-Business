@@ -15,6 +15,8 @@ public interface ProductRepository extends
     JpaRepository<Product, UUID>,
     JpaSpecificationExecutor<Product> {
 
+    List<Product> findByStatusOrderByNameViAscIdAsc(String status);
+
     List<Product> findByBrandIdAndStatusOrderByNameViAscIdAsc(
         UUID brandId,
         String status

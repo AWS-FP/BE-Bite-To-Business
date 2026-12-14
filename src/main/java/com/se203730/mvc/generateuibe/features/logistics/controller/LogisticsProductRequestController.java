@@ -32,11 +32,6 @@ public class LogisticsProductRequestController {
         return ResponseEntity.ok(new ResponseObject<>(200, "Success", PageResponse.from(service.list(userId, status, keyword, page, size))));
     }
 
-    @PostMapping("/{requestId}/start-review")
-    public ResponseEntity<ResponseObject<ProductRequestService.RequestView>> startReview(@CurrentUserUUID UUID userId,
-            @PathVariable UUID requestId) {
-        return ResponseEntity.ok(new ResponseObject<>(200, "Success", service.startReview(userId, requestId)));
-    }
 
     @PostMapping("/{requestId}/response")
     public ResponseEntity<ResponseObject<ProductRequestService.RequestView>> respond(@CurrentUserUUID UUID userId,

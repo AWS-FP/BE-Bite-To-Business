@@ -38,10 +38,13 @@ public class ProductSearchTool {
     private final ReviewService reviews;
     private final HomePageService home;
     private final ShelfLifeTool shelfLives;
+    private final com.se203730.mvc.generateuibe.features.ecommerce.repository.ProductRepository productRows;
 
     public ProductSearchTool(ProductService products, ProductPricingService pricing,
             ProductKnowledgeService knowledge, ReviewService reviews, HomePageService home,
-            ShelfLifeTool shelfLives) {
+            ShelfLifeTool shelfLives,
+            com.se203730.mvc.generateuibe.features.ecommerce.repository.ProductRepository productRows) {
+        this.productRows = productRows;
         this.products = products;
         this.pricing = pricing;
         this.knowledge = knowledge;
@@ -209,6 +212,51 @@ public class ProductSearchTool {
      * Dùng cho "xem gần đây" và "mua lại": ID đến từ lịch sử của chính khách, còn giá/tồn luôn lấy mới
      * từ ProductService/ProductPricingService. Sản phẩm đã ngừng bán hoặc lỗi thì bỏ qua.
      */
+    /**
+     * Thẻ sản phẩm gọn (tên, quy cách, ảnh, giá, tồn kho) cho nhiều id trong vài câu SQL, giữ thứ tự id; bỏ món
+     * không còn bán. Không kèm facts/đánh giá như {@link #byIds}: dùng cho dải sản phẩm cần hiện nhanh (khối trang chủ).
+     * byIds gọi chi tiết + giá từng món (~1 giây/món với DB ở xa), cards chỉ ~vài trăm ms cho cả danh sách.
+     */
+    public List<Map<String, Object>> cards(List<UUID> ids, String locale) {
+        List<UUID> wanted = ids.stream().distinct().limit(MAX_PRODUCTS).toList();
+        if (wanted.isEmpty()) return List.of();
+        boolean english = "en".equals(locale);
+        Map<UUID, com.se203730.mvc.generateuibe.features.ecommerce.entity.Product> byId = new LinkedHashMap<>();
+        productRows.findAllById(wanted).forEach(product -> byId.put(product.getId(), product));
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (ProductPricingResponse price : pricing.getPricingBatch(wanted)) {
+            var product = byId.get(price.productId());
+            if (product == null) continue;
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("productId", product.getId().toString());
+            item.put("sku", product.getSku());
+            item.put("name", english && product.getNameEn() != null ? product.getNameEn() : product.getNameVi());
+            item.put("spec", english && product.getPackageSpecEn() != null ? product.getPackageSpecEn()
+                    : product.getPackageSpecVi());
+            item.put("origin", product.getOrigin());
+            item.put("unitCode", price.unitCode());
+            item.put("imageUrl", product.getImageUrl());
+            item.put("currency", price.currency());
+            item.put("priceAvailable", price.priceAvailable());
+            item.put("listPrice", price.listPrice());
+            item.put("salePrice", price.salePrice());
+            item.put("saleActive", price.saleActive());
+            item.put("minOrderQuantity", price.minOrderQuantity());
+            item.put("quantityStep", price.quantityStep());
+            item.put("priceTiers", price.priceTiers().stream().map(tier -> {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("minQuantity", tier.minQuantity());
+                row.put("maxQuantity", tier.maxQuantity());
+                row.put("unitPrice", tier.unitPrice());
+                return row;
+            }).toList());
+            item.put("inventoryAvailable", price.inventoryAvailable());
+            item.put("availableQuantity", price.availableQuantity());
+            items.add(item);
+        }
+        return items;
+    }
+
     public List<Map<String, Object>> byIds(List<UUID> ids, String locale) {
         boolean english = "en".equals(locale);
         List<Map<String, Object>> items = new ArrayList<>();
@@ -253,6 +301,7 @@ public class ProductSearchTool {
         List<UUID> itemIds = items.stream().map(row -> UUID.fromString((String) row.get("productId"))).toList();
         knowledge.evidence(itemIds).forEach(row -> evidence.put(row.productId(), row));
         Map<UUID, Map<String, Object>> expiry = shelfLives.describe(itemIds, english);
+        Map<UUID, Map<String, Object>> references = nutritionReferences(itemIds, english);
         for (Map<String, Object> item : items) {
             @SuppressWarnings("unchecked")
             Map<String, Object> facts = (Map<String, Object>) item.get("facts");
@@ -262,6 +311,9 @@ public class ProductSearchTool {
             facts.put("notes", record == null ? (english ? "Product details have not been verified against a source." : "Chi tiết sản phẩm chưa được đối chiếu nguồn.")
                     : pick(english, record.notesVi(), record.notesEn()));
             if (!verified) facts.put("nutrition", List.of());
+            // Số liệu tham khảo theo loại thực phẩm (USDA), tách khỏi nhãn SKU để widget/AI ghi rõ nguồn.
+            Map<String, Object> reference = references.get(UUID.fromString((String) item.get("productId")));
+            if (reference != null) facts.put("nutritionReference", reference);
             // Hạn còn lại của lô đang bán (ngày sản xuất lúc nhập kho + hạn sử dụng theo nhãn).
             facts.put("expiry", expiry.get(UUID.fromString((String) item.get("productId"))));
         }
@@ -269,10 +321,38 @@ public class ProductSearchTool {
         return items;
     }
 
+    private Map<UUID, Map<String, Object>> nutritionReferences(List<UUID> ids, boolean english) {
+        Map<UUID, Map<String, Object>> result = new LinkedHashMap<>();
+        for (var row : knowledge.nutritionReferences(ids)) {
+            Map<String, Object> reference = result.computeIfAbsent(row.productId(), ignored -> {
+                Map<String, Object> value = new LinkedHashMap<>();
+                value.put("source", row.source());
+                value.put("fdcId", row.fdcId());
+                value.put("food", english ? row.foodEn() : row.foodVi());
+                value.put("url", row.url());
+                value.put("basis", row.basis());
+                String note = english ? row.noteEn() : row.noteVi();
+                if (note != null) value.put("note", note);
+                value.put("nutrients", new ArrayList<Map<String, Object>>());
+                return value;
+            });
+            Map<String, Object> nutrient = new LinkedHashMap<>();
+            nutrient.put("nutrient", english ? row.nutrientEn() : row.nutrientVi());
+            nutrient.put("amount", row.amount().stripTrailingZeros().toPlainString() + " " + row.unit());
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> nutrients = (List<Map<String, Object>>) reference.get("nutrients");
+            nutrients.add(nutrient);
+        }
+        return result;
+    }
+
     public SearchResult searchNutrition(String request, List<String> keywords, String locale) {
         NutritionCriteria criteria = NutritionCriteria.parse(request);
         Map<UUID, Map<String, Double>> amounts = new LinkedHashMap<>();
-        for (var fact : knowledge.verifiedNutrition()) {
+        // Nhãn đã đối chiếu trước, rồi số liệu tham khảo USDA cho sản phẩm chưa có nhãn đã đối chiếu.
+        var facts = new ArrayList<>(knowledge.verifiedNutrition());
+        facts.addAll(knowledge.referenceNutrition());
+        for (var fact : facts) {
             if (!NutritionCriteria.per100g(fact.basis())) continue;
             Double value = NutritionCriteria.grams(fact.amount());
             if (value == null) continue;
@@ -396,8 +476,104 @@ public class ProductSearchTool {
                 result.query(), String.valueOf(query.get("sort")));
     }
 
+    /**
+     * Áp các điều kiện khách nêu lên kết quả tìm được:
+     * <ul>
+     *   <li>{@code excludes} (dị ứng, kiêng): loại hẳn sản phẩm có từ đó trong tên, quy cách, danh mục, mô tả
+     *       hoặc thông số. Sản phẩm không có mô tả/thông số được đánh dấu {@code ingredientsUnknown};</li>
+     *   <li>{@code preferTierDiscount}: món có giá theo bậc số lượng lên trước;</li>
+     *   <li>{@code lowBudget}: giá thấp lên trước (sau tiêu chí giá bậc nếu có cả hai).</li>
+     * </ul>
+     */
+    public SearchResult applyNeeds(SearchResult result, List<String> excludes, boolean lowBudget,
+            boolean preferTierDiscount, String locale) {
+        boolean exclude = excludes != null && !excludes.isEmpty();
+        if (result.resultCount() == 0 || !exclude && !lowBudget && !preferTierDiscount) {
+            return result;
+        }
+        // Cần mô tả/thông số để biết thành phần, nên lấy facts trước khi lọc.
+        SearchResult source = exclude ? withFacts(result, locale, MAX_PRODUCTS) : result;
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = new ArrayList<>((List<Map<String, Object>>) source.dataModel().get("products"));
+        if (exclude) {
+            List<Map<String, Object>> kept = new ArrayList<>();
+            for (Map<String, Object> row : rows) {
+                if (mentionsAny(productText(row), excludes)) continue;
+                Map<String, Object> copy = new LinkedHashMap<>(row);
+                @SuppressWarnings("unchecked")
+                Map<String, Object> facts = (Map<String, Object>) row.getOrDefault("facts", Map.of());
+                copy.put("ingredientsUnknown", facts.get("description") == null && facts.get("technical") == null);
+                kept.add(copy);
+            }
+            rows = kept;
+        }
+        java.util.Comparator<Map<String, Object>> order = (a, b) -> 0;
+        if (preferTierDiscount) {
+            order = order.thenComparing(row -> !(row.get("priceTiers") instanceof List<?> tiers && tiers.size() > 1));
+        }
+        if (lowBudget) {
+            order = order.thenComparing(ProductSearchTool::effectivePrice,
+                    java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()));
+        }
+        rows.sort(order);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> query = (Map<String, Object>) result.dataModel().get("query");
+        SearchResult filtered = result(rows, result.query(), String.valueOf(query.get("sort")));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> summaries = (List<Map<String, Object>>) filtered.summary().get("products");
+        for (int i = 0; i < rows.size(); i++) {
+            if (rows.get(i).containsKey("ingredientsUnknown")) {
+                summaries.get(i).put("ingredientsUnknown", rows.get(i).get("ingredientsUnknown"));
+            }
+        }
+        if (exclude) filtered.summary().put("excluded", excludes);
+        return filtered;
+    }
+
+    /** Giá khách trả cho 1 đơn vị: giá khuyến mãi nếu đang áp dụng, không thì giá niêm yết. */
+    private static BigDecimal effectivePrice(Map<String, Object> row) {
+        Object price = Boolean.TRUE.equals(row.get("saleActive")) ? row.get("salePrice") : row.get("listPrice");
+        return price instanceof BigDecimal number ? number : null;
+    }
+
+    /** Ghép các chữ có thể nói lên thành phần của sản phẩm. */
+    private static String productText(Map<String, Object> row) {
+        @SuppressWarnings("unchecked")
+        Map<String, Object> facts = (Map<String, Object>) row.getOrDefault("facts", Map.of());
+        List<Object> parts = List.of(String.valueOf(row.get("name")), String.valueOf(row.get("spec")),
+                String.valueOf(facts.get("category")), String.valueOf(facts.get("description")),
+                String.valueOf(facts.get("technical")));
+        return parts.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(" "));
+    }
+
+    /**
+     * Có nhắc tới một trong các từ không. So nguyên chữ có dấu (để "lợn" không trùng "lon" nước); từ không dấu
+     * như "heo", "pork" thì so cả bản đã bỏ dấu — với dị ứng, loại dư an toàn hơn sót.
+     */
+    static boolean mentionsAny(String text, List<String> words) {
+        String lower = text.toLowerCase(java.util.Locale.ROOT);
+        String plain = normalizedWords(text);
+        for (String word : words) {
+            if (word == null || word.isBlank()) continue;
+            String target = word.toLowerCase(java.util.Locale.ROOT).trim();
+            java.util.regex.Pattern exact = java.util.regex.Pattern.compile("(?<![\\p{L}\\p{N}])" + java.util.regex.Pattern.quote(target) + "(?![\\p{L}\\p{N}])");
+            if (exact.matcher(lower).find()) return true;
+            if (target.equals(normalizedWords(target))
+                    && java.util.regex.Pattern.compile("\\b" + java.util.regex.Pattern.quote(target) + "\\b").matcher(plain).find()) return true;
+        }
+        return false;
+    }
+
     /** Chọn một sản phẩm khớp tên cho mỗi đối tượng được so sánh, giữ đúng thứ tự yêu cầu. */
     public SearchResult compareRepresentatives(List<String> terms, String sort, String locale) {
+        return compareRepresentatives(terms, sort, locale, false);
+    }
+
+    /**
+     * nutrition=true: mỗi tên món ưu tiên sản phẩm có số liệu dinh dưỡng dùng được (nhãn đã đối chiếu hoặc
+     * tham khảo USDA), vd. "trứng vịt" chọn trứng vịt tươi thay vì trứng bắc thảo chưa có số liệu.
+     */
+    public SearchResult compareRepresentatives(List<String> terms, String sort, String locale, boolean nutrition) {
         List<UUID> ids = new ArrayList<>();
         for (String term : terms.stream().filter(value -> value != null && !value.isBlank()).distinct().limit(8).toList()) {
             SearchResult found = search(List.of(term), sort, 12, locale);
@@ -405,10 +581,20 @@ public class ProductSearchTool {
             List<Map<String, Object>> rows = (List<Map<String, Object>>) found.dataModel().get("products");
             String[] words = normalizedWords(term).split(" ");
             String distinctive = words[words.length - 1];
-            rows.stream().filter(row -> java.util.Arrays.asList(normalizedWords(String.valueOf(row.get("name"))).split(" "))
+            List<UUID> candidates = rows.stream()
+                    .filter(row -> java.util.Arrays.asList(normalizedWords(String.valueOf(row.get("name"))).split(" "))
                             .contains(distinctive))
                     .map(row -> UUID.fromString((String) row.get("productId")))
-                    .filter(id -> !ids.contains(id)).findFirst().ifPresent(ids::add);
+                    .filter(id -> !ids.contains(id)).toList();
+            if (nutrition && candidates.size() > 1) {
+                Set<UUID> withData = new java.util.HashSet<>();
+                knowledge.nutritionReferences(candidates).forEach(row -> withData.add(row.productId()));
+                knowledge.evidence(candidates).stream().filter(row -> row.nutritionVerified())
+                        .forEach(row -> withData.add(row.productId()));
+                candidates = java.util.stream.Stream.concat(candidates.stream().filter(withData::contains),
+                        candidates.stream().filter(id -> !withData.contains(id))).toList();
+            }
+            candidates.stream().findFirst().ifPresent(ids::add);
         }
         return result(byIds(ids, locale), String.join(", ", terms), sort == null ? "relevance" : sort);
     }
@@ -444,6 +630,7 @@ public class ProductSearchTool {
                 summary.put("daysLeft", expiry.get("daysLeft"));
             }
             summary.put("hasNutrition", facts.get("nutrition") instanceof List<?> rows && !rows.isEmpty());
+            summary.put("hasReferenceNutrition", facts.get("nutritionReference") != null);
             summary.put("hasOriginStory", facts.get("originDetail") != null);
             if (item.containsKey("matchedOn")) {
                 summary.put("matchedOn", item.get("matchedOn"));

@@ -17,11 +17,17 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Yêu cầu trả hàng của khách cho package đã giao (bảng package_returns). */
+/**
+ * Bảng package_returns, gồm hai loại (cột kind):
+ * <ul>
+ *   <li>RETURN: khách trả package đã giao trong 24 giờ, hoàn tiền hàng trừ phí 2%.</li>
+ *   <li>OVERDUE: hệ thống tự tạo khi package quá ngày giao mà chưa ai nhận, hoàn toàn bộ tiền khách đã trả cho kiện.</li>
+ * </ul>
+ */
 @Repository
 public class PackageReturnRepository {
     private static final String SELECT = """
-            select r.id, r.status, r.reason, r.recipient_bank, r.recipient_account, r.recipient_name,
+            select r.id, r.kind, r.status, r.reason, r.recipient_bank, r.recipient_account, r.recipient_name,
                    r.review_note, r.reviewed_at, r.created_at, p.id as package_id, p.package_name,
                    p.delivery_date, p.delivery_address, p.recipient_name as package_recipient,
                    p.recipient_phone, c.delivered_at, o.id as order_id, o.customer_id, o.contact_name,
@@ -49,7 +55,7 @@ public class PackageReturnRepository {
                              UUID customerId, String contactName, String contactPhone, String contactEmail,
                              String companyName, String paymentNumber, BigDecimal packageAmount,
                              BigDecimal returnFee, BigDecimal refundAmount, Instant refundedAt,
-                             UUID refundedBy, String transferReference) {}
+                             UUID refundedBy, String transferReference, String kind) {}
 
     public record ReturnAmounts(BigDecimal packageAmount, BigDecimal returnFee, BigDecimal refundAmount) {}
 
@@ -63,6 +69,15 @@ public class PackageReturnRepository {
         }
         BigDecimal fee = amount.multiply(new BigDecimal("0.02")).setScale(0, RoundingMode.HALF_UP);
         return new ReturnAmounts(amount, fee, amount.subtract(fee));
+    }
+
+    /** Kiện quá hạn giao: hoàn đủ số tiền khách đã trả cho kiện, gồm phí ship, không trừ phí. */
+    public BigDecimal overdueAmount(UUID packageId) {
+        return jdbc.queryForObject("""
+                select merchandise_amount - product_coupon_discount_amount + vat_amount
+                       + coalesce(shipping_fee, 0) - coalesce(shipping_coupon_discount_amount, 0)
+                from public.order_packages where id = :packageId
+                """, new MapSqlParameterSource("packageId", packageId), BigDecimal.class);
     }
 
     public record PackageState(UUID packageId, UUID orderId, UUID customerId, Instant cancelledAt,
@@ -83,7 +98,8 @@ public class PackageReturnRepository {
             rs.getObject("customer_id", UUID.class), rs.getString("contact_name"), rs.getString("contact_phone"),
             rs.getString("contact_email"), rs.getString("company_name"), rs.getString("payment_number"),
             rs.getBigDecimal("package_amount"), rs.getBigDecimal("return_fee"), rs.getBigDecimal("refund_amount"),
-            instant(rs.getTimestamp("refunded_at")), rs.getObject("refunded_by", UUID.class), rs.getString("transfer_reference"));
+            instant(rs.getTimestamp("refunded_at")), rs.getObject("refunded_by", UUID.class), rs.getString("transfer_reference"),
+            rs.getString("kind"));
 
     /** Khóa package và đọc trạng thái giao / trả để kiểm tra trước khi tạo yêu cầu. */
     public Optional<PackageState> lockPackage(UUID packageId) {
@@ -116,9 +132,36 @@ public class PackageReturnRepository {
                 .addValue("refund", amounts.refundAmount()));
     }
 
+    /** Yêu cầu hoàn tiền cho kiện quá hạn giao; tài khoản nhận tiền để trống, khách nhập sau. */
+    public void insertOverdue(UUID id, UUID packageId, UUID customerId, String reason, Instant now, BigDecimal amount) {
+        jdbc.update("""
+                insert into public.package_returns (id, order_package_id, requested_by, kind, status, reason,
+                    created_at, updated_at, merchandise_amount, return_fee, refund_amount)
+                values (:id, :packageId, :customerId, 'OVERDUE', 'REQUESTED', :reason, :now, :now, :amount, 0, :amount)
+                """, new MapSqlParameterSource("id", id).addValue("packageId", packageId)
+                .addValue("customerId", customerId).addValue("reason", reason)
+                .addValue("now", Timestamp.from(now)).addValue("amount", amount));
+    }
+
+    /** Khách nhập tài khoản nhận tiền cho kiện quá hạn giao chưa được hoàn; trả về số dòng đổi. */
+    public int saveRefundAccount(UUID packageId, String bank, String account, String name, Instant now) {
+        return jdbc.update("""
+                update public.package_returns set recipient_bank = :bank, recipient_account = :account,
+                    recipient_name = :name, updated_at = :now
+                where order_package_id = :packageId and kind = 'OVERDUE'
+                  and status in ('REQUESTED', 'ACCEPTED') and refunded_at is null
+                """, new MapSqlParameterSource("packageId", packageId).addValue("bank", bank)
+                .addValue("account", account).addValue("name", name).addValue("now", Timestamp.from(now)));
+    }
+
     public Optional<ReturnView> find(UUID id) {
         return jdbc.query(SELECT + " where r.id = :id", new MapSqlParameterSource("id", id), MAPPER)
                 .stream().findFirst();
+    }
+
+    public Optional<ReturnView> findActiveByPackage(UUID packageId) {
+        return jdbc.query(SELECT + " where r.order_package_id = :packageId and r.status in ('REQUESTED', 'ACCEPTED')",
+                new MapSqlParameterSource("packageId", packageId), MAPPER).stream().findFirst();
     }
 
     /** Khóa dòng yêu cầu và trả về trạng thái hiện tại. */

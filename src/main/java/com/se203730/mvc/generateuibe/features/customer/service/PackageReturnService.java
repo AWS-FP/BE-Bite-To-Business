@@ -8,6 +8,7 @@ import com.se203730.mvc.generateuibe.common.util.DatabaseClock;
 import com.se203730.mvc.generateuibe.features.admin.enums.UserRole;
 import com.se203730.mvc.generateuibe.features.admin.service.AccountAccessService;
 import com.se203730.mvc.generateuibe.features.customer.dto.request.CreatePackageReturnRequest;
+import com.se203730.mvc.generateuibe.features.customer.dto.request.RefundAccountRequest;
 import com.se203730.mvc.generateuibe.features.customer.repository.OrderRepository;
 import com.se203730.mvc.generateuibe.features.customer.repository.PackageReturnRepository;
 import com.se203730.mvc.generateuibe.features.customer.repository.PackageReturnRepository.ReturnView;
@@ -22,14 +23,21 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Trả hàng: khách gửi yêu cầu trong 24 giờ sau khi package được giao; Admin chấp nhận thì hàng được
- * nhập lại kho và khách nhận email. Hoàn tiền được chuyển khoản thủ công nên hệ thống chỉ thông báo.
+ * Trả hàng và hoàn tiền, hai loại yêu cầu (xem PackageReturnRepository):
+ * <ul>
+ *   <li>RETURN: khách gửi trong 24 giờ sau khi package được giao; Admin chấp nhận thì hàng được nhập lại kho
+ *       và khách nhận email.</li>
+ *   <li>OVERDUE: PackageExpiryService tự tạo khi package quá ngày giao; Admin "nhập lại kho" (nhả phần hàng đang
+ *       giữ cho kiện), khách nhập tài khoản nhận tiền ở trang đơn hàng. Không có từ chối.</li>
+ * </ul>
+ * Hoàn tiền được chuyển khoản thủ công nên hệ thống chỉ ghi nhận và thông báo.
  */
 @Service
 @RequiredArgsConstructor
 public class PackageReturnService {
     private static final Duration RETURN_WINDOW = Duration.ofHours(24);
     private static final Set<String> STATES = Set.of("REQUESTED", "ACCEPTED", "REJECTED");
+    private static final String OVERDUE = "OVERDUE";
 
     private final AccountAccessService accounts;
     private final OrderRepository orders;
@@ -92,6 +100,19 @@ public class PackageReturnService {
         }
         Instant now = clock.now();
         returns.review(id, "ACCEPTED", adminId, null, now);
+        if (OVERDUE.equals(current.kind())) {
+            // Kiện chưa rời kho: chỉ nhả phần hàng đang giữ về tồn kho bán được. Email xin lỗi đã gửi lúc quá hạn.
+            stock.releaseCancelled(current.orderId(), current.packageId(), adminId, now,
+                    "Nhập lại kho hàng của kiện quá hạn giao");
+            notifications.publish(current.customerId(), null, null, "ORDER",
+                    "Đang hoàn tiền kiện quá hạn giao", "Refund in progress",
+                    "Kiện \"" + current.packageName() + "\" đã được xử lý. "
+                            + "Tiền sẽ được hoàn vào tài khoản bạn cung cấp ở trang đơn hàng.",
+                    "Package \"" + current.packageName() + "\" has been processed. "
+                            + "The refund will be sent to the account you enter on the order page.",
+                    "/orders/" + current.orderId());
+            return returns.find(id).orElseThrow();
+        }
         stock.restockReturned(current.orderId(), current.packageId(), adminId, now);
         notify(current, "package.return_accepted",
                 "Đã chấp nhận trả hàng", "Return accepted",
@@ -110,6 +131,10 @@ public class PackageReturnService {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
         ReturnView current = lockRequested(id);
+        if (OVERDUE.equals(current.kind())) {
+            // Lỗi giao hàng thuộc về hệ thống nên kiện quá hạn luôn được hoàn tiền.
+            throw new BusinessException(ErrorCode.CONFLICT);
+        }
         String reason = note.strip();
         returns.review(id, "REJECTED", adminId, reason, clock.now());
         notify(current, "package.return_rejected",
@@ -126,7 +151,8 @@ public class PackageReturnService {
         String status = returns.lockStatus(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
         ReturnView current = returns.find(id).orElseThrow();
-        if (!"ACCEPTED".equals(status) || current.refundedAt() != null || current.refundAmount() == null) {
+        if (!"ACCEPTED".equals(status) || current.refundedAt() != null || current.refundAmount() == null
+                || current.recipientAccount() == null) {
             throw new BusinessException(ErrorCode.CONFLICT);
         }
         Instant now = clock.now();
@@ -136,6 +162,25 @@ public class PackageReturnService {
                 "The refund for package \"" + current.packageName() + "\" was recorded.",
                 "/orders/" + current.orderId());
         return returns.find(id).orElseThrow();
+    }
+
+    /** Khách nhập (hoặc sửa) tài khoản nhận tiền cho kiện quá hạn giao, khi Admin chưa hoàn tiền. */
+    @Transactional
+    public ReturnView saveRefundAccount(UUID customerId, UUID orderId, UUID packageId, RefundAccountRequest request) {
+        if (accounts.requireActiveUser(customerId).getRole() != UserRole.CUSTOMER) {
+            throw new BusinessException(ErrorCode.ACCESS_DENIED);
+        }
+        orders.findForUpdate(orderId)
+                .filter(order -> order.getCustomerId().equals(customerId))
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+        returns.lockPackage(packageId)
+                .filter(item -> item.orderId().equals(orderId))
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+        if (returns.saveRefundAccount(packageId, request.bank().strip(), request.accountNumber().strip(),
+                request.accountName().strip(), clock.now()) != 1) {
+            throw new BusinessException(ErrorCode.RETURN_NOT_ALLOWED);
+        }
+        return returns.findActiveByPackage(packageId).orElseThrow();
     }
 
     private ReturnView lockRequested(UUID id) {

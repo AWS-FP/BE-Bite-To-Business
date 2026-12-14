@@ -4,7 +4,7 @@ import java.text.Normalizer;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-/** Numeric filtering uses verified recorded values and a matching 100 g basis, not nutrient-name matches. */
+/** Numeric filtering uses verified label values or USDA reference values on a 100 g basis, not nutrient-name matches. */
 public record NutritionCriteria(boolean protein, boolean fiber, Double proteinMin, Double fiberMin,
         boolean proteinInclusive, boolean fiberInclusive, boolean supported) {
     private static String fold(String value) {

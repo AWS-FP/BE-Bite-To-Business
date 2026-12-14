@@ -15,7 +15,7 @@ public class OrderCreationRepository {
 
     public void insertOrder(UUID id, UUID quoteId, Instant now) {
         entityManager.createNativeQuery("""
-                insert into public.orders (id, order_number, quote_id, quote_revision, customer_id,
+                insert into public.orders (id, quote_id, quote_revision, customer_id,
                     coupon_id, coupon_code, coupon_discount_type, coupon_discount_value,
                     shipping_coupon_id, shipping_coupon_code, shipping_coupon_discount_type, shipping_coupon_discount_value,
                     contact_name, contact_phone, contact_email, company_name, note, customer_po_reference,
@@ -23,7 +23,7 @@ public class OrderCreationRepository {
                     vat_amount, shipping_fee, shipping_coupon_discount_amount,
                     reservation_started_at, reservation_expires_at, reservation_managed,
                     confirmed_at, created_at, updated_at)
-                select :id, 'ORD-' || cast(:id as text), q.id, q.revision, q.customer_id,
+                select :id, q.id, q.revision, q.customer_id,
                     c.id, c.code, c.discount_type, c.discount_value,
                     s.id, s.code, s.discount_type, s.discount_value,
                     q.contact_name, q.contact_phone, q.contact_email, q.company_name, q.note, q.customer_po_reference,
@@ -71,12 +71,12 @@ public class OrderCreationRepository {
     public void insertPackage(UUID orderId, UUID packageId, BigDecimal merchandise, BigDecimal productCoupon,
                               BigDecimal vat, BigDecimal shippingCoupon) {
         entityManager.createNativeQuery("""
-                insert into public.order_packages (id, package_number, order_id, package_name, delivery_date,
+                insert into public.order_packages (id, order_id, package_name, delivery_date,
                     delivery_address, created_by, recipient_name, recipient_phone,
                     delivery_note, city, latitude, longitude, distance_metres, address_status,
                     merchandise_amount, product_coupon_discount_amount, vat_amount, shipping_fee,
                     shipping_coupon_discount_amount)
-                select qp.id, 'PKG-' || cast(qp.id as text), :orderId, qp.package_name, qp.delivery_date,
+                select qp.id, :orderId, qp.package_name, qp.delivery_date,
                     qp.delivery_address, qp.created_by, qp.recipient_name, qp.recipient_phone,
                     qp.delivery_note, qp.city, qp.latitude, qp.longitude, qp.distance_metres, qp.address_status,
                     :merchandise, :productCoupon, :vat, qp.shipping_fee, :shippingCoupon

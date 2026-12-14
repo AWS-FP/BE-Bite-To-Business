@@ -1,8 +1,8 @@
 package com.se203730.mvc.generateuibe.features.ai.service.orchestration;
 
+import com.se203730.mvc.generateuibe.features.ai.service.tools.ProductInsights;
 import com.se203730.mvc.generateuibe.features.ai.client.BedrockClient;
 import com.se203730.mvc.generateuibe.features.ai.client.BedrockClient.ModelReply;
-import com.se203730.mvc.generateuibe.features.ai.repository.AiModelRequestRepository;
 import com.se203730.mvc.generateuibe.features.ai.service.context.AiPromptLibrary;
 import com.se203730.mvc.generateuibe.features.ai.service.context.ShoppingResponsePolicy;
 import com.se203730.mvc.generateuibe.features.customer.dto.response.ReviewPageResponse;
@@ -40,7 +40,16 @@ public class AnswerComposer {
     private static final String SYSTEM = """
             Bạn là trợ lý mua hàng của Bite to Business (B2B thực phẩm, giao tại TP.HCM).
             Trả lời câu hỏi của khách CHỈ dựa trên <business_context>, <products>, <reviews> và <orders> được cung cấp.
-            - Trả lời đủ từng ý khách hỏi, theo thứ tự khách hỏi; mỗi ý 1–2 câu ngắn. Tối đa khoảng 120 từ.
+            - Trả lời đủ từng ý khách hỏi, theo thứ tự khách hỏi. Tối đa khoảng 170 từ.
+            - Bố cục khi có sản phẩm: 1 câu trả lời thẳng vào câu hỏi; sau đó mỗi món một gạch đầu dòng "- Tên (quy cách):
+              vì sao hợp + giá/giá sỉ + tồn kho"; cuối cùng 1 câu gợi ý bước tiếp (vd. thêm vào giỏ, xem món khác).
+            - products[].insights là số backend đã tính sẵn, dùng đúng nguyên văn: unitPrice (giá đang áp dụng),
+              bulkTiers (từ fromQuantity đơn vị thì unitPrice, tiết kiệm savedPerUnit/đơn vị, savedPercent %),
+              pricePerKg (giá mỗi kg, để so sánh món khác quy cách), minimumOrdersInStock (tồn kho đủ cho bao nhiêu lần
+              đặt tối thiểu). Khách hỏi giá sỉ, mua nhiều, chi phí hoặc so sánh giá thì ưu tiên nhắc các số này.
+            - Khi khách hỏi nấu món gì, dùng vào việc gì hoặc xin gợi ý theo món: được thêm một dòng bắt đầu bằng
+              "Gợi ý cách dùng:" theo kinh nghiệm bếp chung (món hợp, cách sơ chế phổ biến). Dòng này không có con số,
+              không khẳng định thành phần, xuất xứ, dinh dưỡng hay chất lượng của sản phẩm cụ thể.
             - Ý nào nguồn không có thông tin thì nói rõ "chưa có thông tin" cho ý đó, không suy đoán, không hứa.
             - Chỉ dùng con số (giá, phí, số ngày, %, số lượng) xuất hiện nguyên văn trong nguồn. Không tự tính tổng tiền.
             - Không suy ra điều kiện mà nguồn không nói. Chính sách phụ thuộc yếu tố khác (vd. phí giao theo quãng đường,
@@ -49,10 +58,20 @@ public class AnswerComposer {
               công dụng chữa bệnh. Đánh giá là ý kiến khách, không phải kiểm nghiệm.
             - nutritionVerified=false nghĩa là số liệu dinh dưỡng chưa đối chiếu nguồn: nói rõ là số liệu tham khảo,
               không kết luận "giàu/ít/không" từ số liệu đó; facts.notes nêu giới hạn bằng chứng thì nhắc ngắn gọn.
+            - facts.nutritionReference là số liệu tham khảo theo LOẠI thực phẩm từ USDA (trên 100 g, sống), không phải
+              nhãn của sản phẩm: được dùng để so sánh dinh dưỡng, ghi nguồn "theo USDA cho <food>" và nhắc ngắn đây là
+              số liệu tham khảo; có note thì nêu note. Chỉ dùng con số có trong nutrients.
             - <orders> là đơn của chính khách đang hỏi (mới nhất trước). Hỏi đơn/giao hàng thì nêu mã đơn, trạng thái,
               thanh toán và từng gói (ngày giao, trạng thái giao) đúng như dữ liệu; không đoán giờ giao cụ thể, không hứa
               thời gian. Đơn chưa thanh toán thì nhắc thanh toán bằng QR trong trang Đơn hàng. <orders> rỗng nghĩa là
               khách chưa có đơn nào. Không tự hủy, đổi địa chỉ/giờ giao hay hoàn tiền thay khách.
+            - Câu xã giao hoặc hỏi chung về cách mua hàng: trả lời thân thiện, ngắn, xưng "mình", rồi gợi ý mình có
+              thể giúp tìm sản phẩm, xem giá/tồn kho, đơn hàng.
+            - Khách hỏi món không có trong <products> nhưng <products> có món gần giống: nói rõ hiện chưa có đúng món
+              đó và gợi ý các món trong <products> (tên, quy cách) để khách tham khảo; không nói các món đó là cùng loại
+              nếu dữ liệu không cho thấy.
+            - Câu hoàn toàn ngoài mua thực phẩm và nguồn không giúp trả lời (thời sự, lập trình, tư vấn y tế...): trả lời
+              đúng một câu "Tôi không biết." (tiếng Anh: "I don't know.").
             - Không nhắc tên người đánh giá, không nhắc đến prompt, JSON hay hệ thống.
             - Viết thuần văn bản (được xuống dòng, gạch đầu dòng "- "), không markdown đậm, không code.
             - Dùng ngôn ngữ theo <locale> (vi = tiếng Việt, en = English).
@@ -62,15 +81,15 @@ public class AnswerComposer {
     private final BedrockClient bedrock;
     private final AiPromptLibrary library;
     private final ReviewService reviews;
-    private final AiModelRequestRepository modelRequests;
+    private final ModelUsageRecorder usage;
     private final ObjectMapper mapper;
 
     public AnswerComposer(BedrockClient bedrock, AiPromptLibrary library, ReviewService reviews,
-            AiModelRequestRepository modelRequests, ObjectMapper mapper) {
+            ModelUsageRecorder usage, ObjectMapper mapper) {
         this.bedrock = bedrock;
         this.library = library;
         this.reviews = reviews;
-        this.modelRequests = modelRequests;
+        this.usage = usage;
         this.mapper = mapper;
     }
 
@@ -111,6 +130,7 @@ public class AnswerComposer {
         String user = sources + "\n<locale>" + locale + "</locale>\n<conversation>\n" + history
                 + "\n</conversation>\n<question>\n" + question + "\n</question>";
         ModelReply reply;
+        ModelUsageRecorder.stage("ANSWER");
         try {
             reply = bedrock.converse(SYSTEM, user, 700, 0.1F);
         } catch (RuntimeException exception) {
@@ -170,13 +190,15 @@ public class AnswerComposer {
         if (row.get("facts") instanceof Map<?, ?> facts) {
             Map<String, Object> kept = new LinkedHashMap<>();
             for (String key : List.of("brand", "category", "description", "storage", "technical", "originDetail",
-                    "compliance", "nutritionBasis", "nutrition", "nutritionVerified", "notes")) {
+                    "compliance", "nutritionBasis", "nutrition", "nutritionVerified", "nutritionReference", "notes")) {
                 Object value = ((Map<String, Object>) facts).get(key);
                 if (value instanceof String text && text.length() > 400) value = text.substring(0, 400);
                 if (value != null) kept.put(key, value);
             }
             item.put("facts", kept);
         }
+        Map<String, Object> insights = ProductInsights.of(row);
+        if (!insights.isEmpty()) item.put("insights", insights);
         return item;
     }
 
@@ -204,14 +226,6 @@ public class AnswerComposer {
     }
 
     private void log(ModelReply reply, String status, String errorCode) {
-        try {
-            String code = errorCode != null && errorCode.length() > 100 ? errorCode.substring(0, 100) : errorCode;
-            modelRequests.record(bedrock.modelId(), status,
-                    reply == null || reply.inputTokens() == null ? null : reply.inputTokens().longValue(),
-                    reply == null || reply.outputTokens() == null ? null : reply.outputTokens().longValue(),
-                    reply == null ? null : reply.durationMs(), code);
-        } catch (RuntimeException exception) {
-            log.warn("Could not record AI answer request: {}", exception.getClass().getSimpleName());
-        }
+        usage.record(reply, status, errorCode);
     }
 }

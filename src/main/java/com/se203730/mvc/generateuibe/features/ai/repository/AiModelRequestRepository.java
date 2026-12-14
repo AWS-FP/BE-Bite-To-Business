@@ -30,8 +30,10 @@ public interface AiModelRequestRepository extends JpaRepository<AiModelRequest, 
     @Modifying
     @Transactional
     @Query(value = """
-            INSERT INTO public.ai_model_requests (model_id, status, input_tokens, output_tokens, duration_ms, error_code)
-            VALUES (:modelId, :status, :inputTokens, :outputTokens, :durationMs, :errorCode)
+            INSERT INTO public.ai_model_requests (model_id, status, input_tokens, output_tokens, duration_ms, error_code,
+                run_id, thread_id, stage, cache_read_input_tokens, cache_write_input_tokens)
+            VALUES (:modelId, :status, :inputTokens, :outputTokens, :durationMs, :errorCode,
+                :runId, :threadId, :stage, :cacheRead, :cacheWrite)
             """, nativeQuery = true)
     void record(
             @Param("modelId") String modelId,
@@ -39,5 +41,10 @@ public interface AiModelRequestRepository extends JpaRepository<AiModelRequest, 
             @Param("inputTokens") Long inputTokens,
             @Param("outputTokens") Long outputTokens,
             @Param("durationMs") Long durationMs,
-            @Param("errorCode") String errorCode);
+            @Param("errorCode") String errorCode,
+            @Param("runId") String runId,
+            @Param("threadId") String threadId,
+            @Param("stage") String stage,
+            @Param("cacheRead") Long cacheRead,
+            @Param("cacheWrite") Long cacheWrite);
 }

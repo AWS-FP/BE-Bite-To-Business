@@ -23,7 +23,8 @@ public class PackageStockRepository {
 
     public record Item(UUID productId, BigDecimal quantity) {}
 
-    public record ExpiredPackage(UUID packageId, UUID orderId, UUID customerId, String packageName) {}
+    public record ExpiredPackage(UUID packageId, UUID orderId, UUID customerId, String packageName,
+                                 LocalDate deliveryDate) {}
 
     public List<Item> items(UUID packageId) {
         return jdbc.query("""
@@ -79,14 +80,15 @@ public class PackageStockRepository {
     /** Package của đơn đã thanh toán, đã qua ngày giao mà chưa có nhân viên nhận. */
     public List<ExpiredPackage> findUnclaimedPastDeliveryDate(LocalDate today, int limit) {
         return jdbc.query("""
-                select p.id, p.order_id, o.customer_id, p.package_name
+                select p.id, p.order_id, o.customer_id, p.package_name, p.delivery_date
                 from public.order_packages p join public.orders o on o.id = p.order_id
                 where o.status = 'COMPLETED' and p.cancelled_at is null and p.delivery_date < :today
                   and not exists (select 1 from public.delivery_package_claims c where c.package_id = p.id)
                 order by p.delivery_date, p.id limit :limit
                 """, new MapSqlParameterSource("today", today).addValue("limit", limit),
                 (rs, i) -> new ExpiredPackage(rs.getObject("id", UUID.class), rs.getObject("order_id", UUID.class),
-                        rs.getObject("customer_id", UUID.class), rs.getString("package_name")));
+                        rs.getObject("customer_id", UUID.class), rs.getString("package_name"),
+                        rs.getObject("delivery_date", LocalDate.class)));
     }
 
     /** Hủy package nếu vẫn chưa hủy và chưa có nhân viên nhận; trả về số dòng đổi. */

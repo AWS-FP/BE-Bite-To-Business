@@ -29,6 +29,12 @@ public class CustomerBrandDiscoveryController {
 
     private final CustomerBrandDiscoveryService service;
 
+    @GetMapping("/popular-searches")
+    public ResponseEntity<ResponseObject<List<String>>> popularSearches() {
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.maxAge(java.time.Duration.ofMinutes(15)))
+                .body(new ResponseObject<>(200, "Success", service.popularCatalogTerms()));
+    }
+
     @GetMapping("/directory")
     @Operation(summary = "Brand directory with published product counts and category IDs")
     public ResponseEntity<ResponseObject<List<CustomerBrandDirectoryItemResponse>>> directory() {

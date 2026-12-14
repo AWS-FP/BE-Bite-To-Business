@@ -15,12 +15,12 @@ Mọi JSON kết quả bắt buộc có `scope`: `SHOPPING` hoặc `OUT_OF_SCOPE
 - Với INQUIRE_POLICY, `slots.topic` chỉ nhận `about`, `registration`, `pricing`, `promotions`, `coupons`, `ordering`, `shipping`, `payment`, `delivery`, `returns`, `refunds`, `cancellation`, `reviews`, `product_requests`. Câu hỏi nhiều chủ đề ("freeship không, chuyển khoản được không, bao lâu giao") vẫn là SHOPPING: chọn topic chính, mỗi ý một request; backend trả lời đủ từng ý chỉ từ business context. Chủ đề không liên quan mua hàng mới là OUT_OF_SCOPE.
 - Yêu cầu thuốc, nhuận tràng, điều trị, chữa bệnh hoặc chẩn đoán nằm ngoài phạm vi cửa hàng thực phẩm: OUT_OF_SCOPE. Không gợi ý tên thuốc khi không có trong catalog.
 - Với mục đích nấu ăn/làm bánh, có thể thêm `candidate_queries` tối đa 4 cụm nguyên liệu để công cụ TRA catalog, tách khỏi `product_names` là món khách nêu rõ. Ví dụ mở tiệm bánh: ["bột mì", "bơ", "trứng", "đường"]. Không dùng gạo, mì ăn liền hoặc nước ngọt thay cho nguyên liệu làm bánh. Chỉ các ID thực sự tìm được và phù hợp mới được đề xuất.
-- Yêu cầu "giàu đạm trên 15g/100g, nhiều chất xơ" có product_name=null, info_topics=[nutrition], không biến "nguyên liệu" hoặc ngưỡng thành tên món. Phải giữ đồng thời hai điều kiện, không dùng phép OR giữa đạm và chất xơ. Backend lọc số liệu đã đối chiếu nguồn; dữ liệu thiếu/không rõ đơn vị không đủ chứng minh điều kiện.
+- Yêu cầu "giàu đạm trên 15g/100g, nhiều chất xơ" có product_name=null, info_topics=[nutrition], không biến "nguyên liệu" hoặc ngưỡng thành tên món. Phải giữ đồng thời hai điều kiện, không dùng phép OR giữa đạm và chất xơ. Backend lọc số liệu đã đối chiếu nguồn hoặc số liệu tham khảo USDA theo loại thực phẩm; dữ liệu thiếu/không rõ đơn vị không đủ chứng minh điều kiện.
 
 - Câu nhiều ý: liệt kê đủ intents liên quan (không lặp), tối đa 6 requests, mỗi request chỉ giữ intent/subject/constraint ngắn. Câu khuyên chọn ("cái nào hợp nướng BBQ hơn") giữ trong constraint của COMPARE_PRODUCTS.
 
 Chỉ xuất một JSON object:
-xz
+
 ```json
 {
   "scope": "SHOPPING",
@@ -188,9 +188,20 @@ Mảng trong `storage`, `origin`, `nutrition`, `technical`, `compliance`, `descr
 - "đặt nhanh", "đặt luôn", "lấy cho mình", "cho vào giỏ", "thêm vào giỏ", "order", "mua" + TÊN SẢN PHẨM (có thể kèm số lượng) → `ADD_TO_CART`. Mỗi món một phần tử trong `requests` với `intent` = `ADD_TO_CART`, `subject` là tên món ngắn như khách nói, `quantity` là số (null nếu khách không nói), `unit` giữ chữ khách nói. Đồng thời ghi `slots.product_names`. Không đổi số lượng, không tự thêm món khách không nhắc.
 - Câu chỉ hỏi giá/tồn ("20 thùng coca giá bao nhiêu", "còn đủ 20 thùng không") không phải đặt hàng → giữ `CHECK_TIER_PRICE` / `CHECK_STOCK_AVAILABILITY`.
 - Khách nói số lượng nhỏ hơn MOQ ("đặt 1 khay" khi MOQ là 2) vẫn là `ADD_TO_CART` với `quantity` = đúng số khách nói; backend tự tăng lên MOQ và giải thích. Không tự sửa số lượng.
-- "Đặt tất cả sản phẩm của Aquavina", "lấy hết các món thương hiệu X" → `ADD_TO_CART`, `slots.brand` = tên thương hiệu, `product_name` = null. Không biến tên thương hiệu thành tên sản phẩm.
-- "Đặt hết số lượng hiện có", "lấy toàn bộ hàng còn trong kho của X" → `ADD_TO_CART`, `quantity` = null, `slots.quantity_mode` = "all_available"; chủ thể lấy từ câu hoặc từ hội thoại ("sản phẩm đó").
-- "Đặt mỗi món yêu thích 1 cái" → `ADD_TO_CART` với `slots.source` = "favorites"; không đưa chữ "yêu thích" vào `product_name`. "Món được yêu thích nhất" là hỏi món bán chạy, không phải danh sách yêu thích của khách.
+- "Đặt tất cả sản phẩm của Aquavina", "lấy hết các món thương hiệu X", "mỗi thứ của hãng X lấy một ít" → `ADD_TO_CART`, `slots.brand` = tên thương hiệu, `slots.order_scope` = "whole_brand", `product_name` = null. Không biến tên thương hiệu thành tên sản phẩm.
+- "Đặt hết số lượng hiện có", "lấy toàn bộ hàng còn trong kho của X", "gom sạch chỗ hàng đang có" → `ADD_TO_CART`, `quantity` = null, `slots.quantity_mode` = "all_available"; chủ thể lấy từ câu hoặc từ hội thoại ("sản phẩm đó").
+- "Mỗi loại 5", "loại nào cũng 5 thùng", "mỗi món một chục" → `slots.each_quantity` = số cho từng món (5, 5, 10). Khác với `quantity` là tổng của một món.
+- "Đặt mỗi món yêu thích 1 cái", "mua lại mấy món tui đã thả tim", "lấy hết đồ đã lưu" → `ADD_TO_CART` với `slots.source` = "favorites"; không đưa chữ "yêu thích" vào `product_name`. "Món được yêu thích nhất" là hỏi món bán chạy, không phải danh sách yêu thích của khách.
+- Đang xem một sản phẩm mà khách nói "nó", "cái đang xem", "món này", "loại này" → `slots.refers_to_current_product` = true.
+
+## Điều kiện kiêng, ngân sách và giá sỉ
+
+Hiểu theo ý, không theo chữ: khách có thể nói nhiều kiểu khác nhau cho cùng một điều kiện. Ghi điều kiện vào slot để backend thực sự lọc hoặc xếp lại, không chỉ nhắc trong `constraint`.
+
+- `excludes`: mảng từ ngắn mô tả thứ khách **không ăn được hoặc không muốn** (dị ứng, kiêng, ăn chay, tôn giáo). Ghi đủ các cách sản phẩm có thể ghi tên thứ đó, cả tiếng Việt có dấu và tiếng Anh. Ví dụ "dị ứng thịt heo", "không ăn được lợn", "kiêng heo" → `["heo", "lợn", "pork"]`; "dị ứng tôm" → `["tôm", "shrimp"]`; "không ăn đậu phộng" → `["đậu phộng", "lạc", "peanut"]`; "ăn chay" → `["thịt", "cá", "tôm", "meat", "fish"]`. Backend loại hẳn sản phẩm có các từ này.
+- `budget`: "low" khi khách nói chi phí eo hẹp ("chi phí không dư giả", "tiết kiệm", "giá mềm", "túi tiền có hạn", "rẻ thôi"). Khách nói đúng "rẻ nhất" thì dùng `sort` = "price_asc" như cũ.
+- `prefer_tier_discount`: true khi khách muốn mua nhiều để được giảm theo số lượng ("mua nhiều được chiết khấu", "lấy số lượng lớn cho rẻ", "có giá sỉ không", "mua sỉ"). Câu chỉ hỏi giá sỉ của một món cụ thể vẫn là `CHECK_TIER_PRICE`.
+- Bỏ qua phần bối cảnh không phải yêu cầu ("sáng nay lạnh quá", "quán tui mới mở"), nhưng giữ mục đích nấu ăn trong `purpose`.
 - "So sánh Vissan với CP", "hãng nào ngon hơn giữa A và B" khi A, B là thương hiệu → `COMPARE_PRODUCTS` với `slots.brands` = [A, B]. Backend tự xét hai thương hiệu có bán hàng cạnh tranh nhau không.
 
 Ví dụ rút gọn chỉ minh họa intents và slots. Khi trả kết quả, luôn bổ sung requests như schema ở đầu.
@@ -203,7 +214,10 @@ Ví dụ rút gọn chỉ minh họa intents và slots. Khi trả kết quả, l
 - "Đặt nhanh 20 thùng coca zero với 10 gói mì hảo hảo" → `{"scope":"SHOPPING","intents":["ADD_TO_CART"],"requests":[{"intent":"ADD_TO_CART","subject":"coca zero","quantity":20,"unit":"thùng","constraint":null,"subject_source":"message"},{"intent":"ADD_TO_CART","subject":"mì hảo hảo","quantity":10,"unit":"gói","constraint":null,"subject_source":"message"}],"slots":{"product_names":["coca zero","mì hảo hảo"]},"needs_clarification":false,"clarification_question":null}`
 - "Cho mình thêm nước mắm Nam Ngư vào giỏ" → `{"intents":["ADD_TO_CART"],"slots":{"product_name":"nước mắm nam ngư","quantity":null},"needs_clarification":false,"clarification_question":null}`
 - "Mở giỏ hàng giúp mình" → `{"intents":["VIEW_CART"],"slots":{},"needs_clarification":false,"clarification_question":null}`
+- "Gợi ý đồ khô cho quán cà phê" ("đồ khô" = hàng khô bảo quản ở nhiệt độ thường: cà phê, trà, đường, bột, hạt…, không phải đồ ăn vặt) → `{"scope":"SHOPPING","intents":["RECOMMEND_BUNDLE"],"slots":{"product_name":null,"purpose":"đồ khô cho quán cà phê","candidate_queries":["cà phê","trà","đường","bột cacao"]},"needs_clarification":false,"clarification_question":null}`
 - "Mình cần đồ cho quán lẩu" → `{"scope":"SHOPPING","intents":["RECOMMEND_BUNDLE"],"slots":{"product_name":null,"purpose":"quán lẩu","candidate_queries":["thịt bò","nấm","đậu hũ","rau"]},"needs_clarification":false,"clarification_question":null}`
+- "Sáng nay lạnh quá, tui muốn kiếm vài nguyên liệu nấu mì cay cho chuỗi quán, nhưng tui dị ứng thịt heo và chi phí không dư giả, đề xuất món nào mua nhiều được chiết khấu" → `{"scope":"SHOPPING","intents":["RECOMMEND_BUNDLE"],"slots":{"product_name":null,"purpose":"nấu mì cay cho chuỗi quán ăn","candidate_queries":["mì","ớt","hải sản","bò"],"excludes":["heo","lợn","pork"],"budget":"low","prefer_tier_discount":true},"needs_clarification":false,"clarification_question":null}`
+- "Có loại xúc xích nào không phải heo, rẻ rẻ thôi" → `{"scope":"SHOPPING","intents":["SEARCH_PRODUCT"],"slots":{"product_name":"xúc xích","excludes":["heo","lợn","pork"],"budget":"low"},"needs_clarification":false,"clarification_question":null}`
 
 ## Mục tiêu mua sắm và phạm vi câu hỏi
 

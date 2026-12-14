@@ -93,7 +93,8 @@ public class CustomerOrderQueryRepository {
                 SELECT op.id, op.package_number, op.package_name, op.delivery_date,
                        op.delivery_address, op.recipient_name, op.recipient_phone,
                        op.cancelled_at, c.package_id AS claimed_package, c.delivered_at,
-                       r.status AS return_status,
+                       r.status AS return_status, r.kind AS return_kind, r.refund_amount AS overdue_refund,
+                       r.recipient_account IS NULL AS refund_account_missing, r.refunded_at,
                        op.merchandise_amount - op.product_coupon_discount_amount + op.vat_amount AS package_amount,
                        (c.delivered_at IS NOT NULL AND op.cancelled_at IS NULL
                         AND (r.id IS NULL OR r.status = 'REJECTED')
@@ -101,7 +102,7 @@ public class CustomerOrderQueryRepository {
                 FROM public.order_packages op JOIN public.orders o ON o.id = op.order_id
                 LEFT JOIN public.delivery_package_claims c ON c.package_id = op.id
                 LEFT JOIN LATERAL (
-                    SELECT id, status FROM public.package_returns
+                    SELECT id, status, kind, refund_amount, recipient_account, refunded_at FROM public.package_returns
                     WHERE order_package_id = op.id
                     ORDER BY CASE WHEN status IN ('REQUESTED', 'ACCEPTED') THEN 0 ELSE 1 END,
                              created_at DESC, id DESC LIMIT 1
@@ -110,19 +111,24 @@ public class CustomerOrderQueryRepository {
                 ORDER BY op.delivery_date, op.package_number, op.id
                 """, (rs, row) -> {
             UUID packageId = rs.getObject("id", UUID.class);
-            var amount = rs.getBigDecimal("package_amount");
-            var fee = amount == null ? null : amount.multiply(new java.math.BigDecimal("0.02"))
-                    .setScale(0, java.math.RoundingMode.HALF_UP);
+            // Kiện quá hạn giao: hệ thống đã hủy và tạo yêu cầu hoàn đủ tiền (package_returns.kind = OVERDUE).
+            boolean overdue = "OVERDUE".equals(rs.getString("return_kind"));
+            var amount = overdue ? rs.getBigDecimal("overdue_refund") : rs.getBigDecimal("package_amount");
+            var fee = amount == null ? null : overdue ? java.math.BigDecimal.ZERO
+                    : amount.multiply(new java.math.BigDecimal("0.02")).setScale(0, java.math.RoundingMode.HALF_UP);
+            Instant refundedAt = instant(rs.getTimestamp("refunded_at"));
             return new CustomerOrderPackageResponse(
                 packageId, rs.getString("package_number"),
                 rs.getString("package_name"), rs.getObject("delivery_date", java.time.LocalDate.class),
                 rs.getString("delivery_address"), rs.getString("recipient_name"),
                 rs.getString("recipient_phone"), rs.getTimestamp("cancelled_at") != null,
-                rs.getTimestamp("cancelled_at") != null ? "CANCELLED"
+                overdue ? "OVERDUE" : rs.getTimestamp("cancelled_at") != null ? "CANCELLED"
                         : rs.getTimestamp("delivered_at") != null ? "DELIVERED"
                         : rs.getObject("claimed_package") != null ? "IN_DELIVERY" : "WAITING",
                 instant(rs.getTimestamp("delivered_at")), rs.getString("return_status"),
-                rs.getBoolean("returnable"), amount, fee, amount == null ? null : amount.subtract(fee));
+                rs.getBoolean("returnable"), amount, fee, amount == null ? null : amount.subtract(fee),
+                overdue ? "OVERDUE" : rs.getString("return_kind"),
+                overdue && refundedAt == null && rs.getBoolean("refund_account_missing"), refundedAt);
         }, orderId, customerId);
     }
 }

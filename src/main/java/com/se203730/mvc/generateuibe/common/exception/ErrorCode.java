@@ -100,8 +100,6 @@ public enum ErrorCode {
     ORDER_PAYMENT_REQUIRED(HttpStatus.CONFLICT, "Successful payment of the order total is required before departure."),
     ORDER_NOT_READY_FOR_DELIVERY(HttpStatus.CONFLICT, "The order must be processing before delivery."),
     ORDER_CANCELLED(HttpStatus.CONFLICT, "This order has been cancelled."),
-    REFUND_PACKAGE_NOT_CANCELLABLE(HttpStatus.CONFLICT, "This package is already out for delivery, delivered or cancelled."),
-    REFUND_INVALID_STATE(HttpStatus.CONFLICT, "The cancellation request is not in the required state."),
     RETURN_NOT_ALLOWED(HttpStatus.CONFLICT, "This package can no longer be returned."),
     DELIVERY_LOCATION_UNREACHABLE(HttpStatus.UNPROCESSABLE_CONTENT, "The selected location is too far from a road."),
     PAYMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "The payment was not found."),
