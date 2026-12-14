@@ -128,7 +128,7 @@ class ChatUiService {
         }
         String reply = text != null ? text : AgentRules.summaryText(result, shown.question(), locale);
         sendText(sink, needsNote.isBlank() ? reply : reply + "\n\n" + needsNote);
-        AgUiEvents.sendSurface(sink, catalogId(), surfaceId, result.dataModel(), components);
+        AgUiEvents.sendSurface(sink, catalogId(), surfaceId, A2uiLayouts.previewData(result.dataModel(), intent, latest), components);
 
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("locale", locale);
@@ -186,6 +186,8 @@ class ChatUiService {
      */
     private JsonNode generateComponents(Intent intent, String latest, SearchResult result,
             Map<String, Object> preference, String profilePrompt, String locale, String surfaceId) {
+        String tool = A2uiLayouts.shoppingWidget(intent);
+        if (tool != null) return layouts.shoppingLayout(tool, surfaceId);
         String system = systemPrompt(intent, result.resultCount(), !preference.isEmpty());
         String user = "<latest_message>\n" + latest + "\n</latest_message>\n<intent>\n" + model.json(IntentParser.toJson(intent))
                 + "\n</intent>\n<data_model_summary>\n" + model.json(result.summary()) + "\n</data_model_summary>\n"

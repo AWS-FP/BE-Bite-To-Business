@@ -2,6 +2,9 @@ package com.se203730.mvc.generateuibe.features.ai.service.orchestration;
 
 import com.se203730.mvc.generateuibe.features.ai.service.tools.PageDataTool;
 import com.se203730.mvc.generateuibe.features.ai.service.tools.ProductSearchTool.SearchResult;
+import java.math.BigDecimal;
+import java.util.LinkedHashMap;
+import java.util.regex.Pattern;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +18,60 @@ final class A2uiLayouts {
 
     A2uiLayouts(ObjectMapper mapper) {
         this.mapper = mapper;
+    }
+
+    // Simple quantity questions need one interactive control, with no second model call.
+    static String shoppingWidget(Intent intent) {
+        if (intent.intents().isEmpty() || !intent.intents().stream().allMatch(code ->
+                code.equals("CHECK_TIER_PRICE") || code.equals("CHECK_MOQ_AND_SPEC") || code.equals("CHECK_STOCK_AVAILABILITY"))) return null;
+        return intent.intents().equals(List.of("CHECK_STOCK_AVAILABILITY")) && !intent.slots().hasNonNull("quantity")
+                ? "StockCoverage" : "PurchasePlanner";
+    }
+
+    // Prefill only a quantity present in the current question with the matching selling unit.
+    // This affects the local estimate only. The cart never reads previewQuantity.
+    static Map<String, Object> previewData(Map<String, Object> data, Intent intent, String latest) {
+        JsonNode quantity = intent.slots().path("quantity");
+        if (!"PurchasePlanner".equals(shoppingWidget(intent)) || !quantity.isNumber()
+                || quantity.asDouble() <= 0 || quantity.asDouble() > 1_000_000
+                || !(data.get("products") instanceof List<?> rows)) return data;
+        String unit = AgentRules.normalized(AgentRules.slot(intent, "unit"));
+        if (unit.isBlank()) return data;
+        var matcher = Pattern.compile("(?<![\\d.,])(\\d{1,7}(?:[.,]\\d{1,3})?)\\s*([\\p{L}]+)").matcher(latest);
+        boolean confirmed = false;
+        while (matcher.find()) {
+            if (AgentRules.normalized(matcher.group(2)).equals(unit)
+                    && new BigDecimal(matcher.group(1).replace(',', '.')).compareTo(quantity.decimalValue()) == 0) {
+                confirmed = true;
+                break;
+            }
+        }
+        if (!confirmed) return data;
+
+        Map<String, Object> preview = new LinkedHashMap<>(data);
+        List<Object> products = new ArrayList<>();
+        for (Object row : rows) {
+            if (row instanceof Map<?, ?> product && matchesUnit(unit, String.valueOf(product.get("unitCode")))) {
+                Map<Object, Object> copy = new LinkedHashMap<>(product);
+                copy.put("previewQuantity", quantity.decimalValue());
+                products.add(copy);
+            } else {
+                products.add(row);
+            }
+        }
+        preview.put("products", products);
+        return preview;
+    }
+
+    private static boolean matchesUnit(String unit, String code) {
+        String english = AgentRules.unitLabel(code, true);
+        return unit.equals(AgentRules.normalized(AgentRules.unitLabel(code, false)))
+                || unit.equals(english) || unit.equals(english + ("BOX".equals(code) ? "es" : "s"));
+    }
+
+    JsonNode shoppingLayout(String widget, String surfaceId) {
+        return updateComponents(surfaceId, List.of(Map.of("id", "root", "component", widget,
+                "items", Map.of("path", "/products"))));
     }
 
     /** Bố cục cố định khi model lỗi hoặc sai schema hai lần; không phụ thuộc AI. */

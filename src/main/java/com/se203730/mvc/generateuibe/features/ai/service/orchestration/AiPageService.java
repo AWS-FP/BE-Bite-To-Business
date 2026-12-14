@@ -134,6 +134,10 @@ class AiPageService {
         if (comparisonPage) {
             components = comparisonLayout(data, locale, surfaceId);
         }
+        String tool = A2uiLayouts.shoppingWidget(intent);
+        if (components == null && tool != null && data.lists().getOrDefault("/products", 0) > 0) {
+            components = layouts.shoppingLayout(tool, surfaceId);
+        }
         if (components == null) {
             String profilePrompt = profile.personalized() ? model.json(profile.toPrompt(data.productNames())) : "null";
             components = generateComponents(intent, latest, data, preference, profilePrompt, customerId != null,
@@ -141,8 +145,9 @@ class AiPageService {
         }
 
         // 4. Gửi trang, bản dịch và trạng thái.
-        AgUiEvents.sendSurface(sink, library.contract().path("catalogId").asString(), surfaceId, data.dataModel(), components);
-        translator.sendLocales(sink, surfaceId, components, data.dataModel(), locale, data.query());
+        Map<String, Object> displayData = A2uiLayouts.previewData(data.dataModel(), intent, latest);
+        AgUiEvents.sendSurface(sink, library.contract().path("catalogId").asString(), surfaceId, displayData, components);
+        translator.sendLocales(sink, surfaceId, components, displayData, locale, data.query());
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("locale", locale);
         snapshot.put("view", preference.get("view"));
