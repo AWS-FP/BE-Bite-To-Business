@@ -18,14 +18,14 @@ public class PackageExpiryScheduler {
     private final PackageStockRepository packages;
     private final PackageExpiryService expiry;
 
-    // Chạy định kỳ; sau 0h (giờ Việt Nam) các package của ngày hôm trước chưa ai nhận sẽ bị hủy.
+    // Chạy định kỳ; sau 0h (giờ Việt Nam) các package của ngày hôm trước chưa ai nhận chuyển sang quá hạn giao.
     @Scheduled(fixedDelayString = "${app.package-expiry.poll-ms:600000}")
     public void cancelUnclaimedPackages() {
         for (var parcel : packages.findUnclaimedPastDeliveryDate(LocalDate.now(VIETNAM), 100)) {
             try {
-                expiry.cancel(parcel);
+                expiry.markOverdue(parcel);
             } catch (RuntimeException exception) {
-                log.error("Could not cancel expired package {}", parcel.packageId(), exception);
+                log.error("Could not mark overdue package {}", parcel.packageId(), exception);
             }
         }
     }

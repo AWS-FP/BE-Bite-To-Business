@@ -91,6 +91,8 @@ public class OrderStatusTool {
             case "PROCESSING" -> en ? "paid, being delivered" : "đã thanh toán, đang giao";
             case "COMPLETED" -> en ? "completed" : "đã hoàn tất";
             case "CANCELLED" -> en ? "cancelled" : "đã hủy";
+            case "OVERDUE" -> en ? "overdue (not delivered on its date), will be fully refunded"
+                    : "quá hạn giao, sẽ được hoàn đủ tiền";
             default -> status;
         };
     }
@@ -111,6 +113,8 @@ public class OrderStatusTool {
             case "IN_DELIVERY" -> en ? "a shipper has picked it up and is delivering" : "shipper đã nhận và đang giao";
             case "DELIVERED" -> en ? "delivered" : "đã giao";
             case "CANCELLED" -> en ? "cancelled" : "đã hủy";
+            case "OVERDUE" -> en ? "overdue (not delivered on its date), will be fully refunded"
+                    : "quá hạn giao, sẽ được hoàn đủ tiền";
             default -> status;
         };
     }
