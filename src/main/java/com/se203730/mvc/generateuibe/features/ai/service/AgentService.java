@@ -60,13 +60,19 @@ public class AgentService {
         }
 
         UUID requestId = requestLimit.reserve(userId);
-        // Pipeline gọi model tối đa 3 lượt (ý định, UI, thử lại UI), mỗi lượt timeout 40 giây.
+        // SSE (Server-Sent Events): giữ kết nối HTTP mở để gửi dần từng event về trình duyệt (chữ trước, giao diện sau)
+        // thay vì chờ xong hết mới trả một lần. SseEmitter là đối tượng Spring dùng để gửi các event đó.
+        // Pipeline gọi model tối đa 3 lượt (ý định, UI, thử lại UI), mỗi lượt timeout 40 giây → hạn 150 giây.
         SseEmitter emitter = new SseEmitter(150_000L);
+        // "closed" = trình duyệt đã ngắt (đóng tab, hết hạn, lỗi mạng). Khi đó ngừng gửi để không ném lỗi lung tung.
+        // AtomicBoolean vì cờ này được đọc/ghi từ hai luồng khác nhau (luồng chạy pipeline và luồng của Spring).
         AtomicBoolean closed = new AtomicBoolean(false);
         emitter.onCompletion(() -> closed.set(true));
         emitter.onTimeout(() -> closed.set(true));
         emitter.onError(error -> closed.set(true));
         try {
+            // Chạy pipeline trên thread pool riêng (AgentExecutorConfig) rồi trả emitter về ngay cho controller,
+            // để luồng xử lý HTTP không bị giữ suốt ~30 giây chờ model. Pool đầy thì báo 429 (quá nhiều yêu cầu).
             executor.execute(() -> answer(input, userId, emitter, closed));
         } catch (RejectedExecutionException exception) {
             requestLimit.release(requestId);

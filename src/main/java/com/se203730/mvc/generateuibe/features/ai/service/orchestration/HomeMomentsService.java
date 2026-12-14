@@ -5,7 +5,6 @@ import com.se203730.mvc.generateuibe.features.ai.client.BedrockClient.ModelReply
 import com.se203730.mvc.generateuibe.features.ai.service.a2ui.A2uiValidator;
 import com.se203730.mvc.generateuibe.features.ai.service.context.AiPromptLibrary;
 import com.se203730.mvc.generateuibe.features.ai.service.context.UiProfileService.UiProfile;
-import com.se203730.mvc.generateuibe.features.ai.service.orchestration.GenerativeUiService.EventSink;
 import com.se203730.mvc.generateuibe.features.ai.service.tools.PageDataTool;
 import java.io.IOException;
 import java.text.Normalizer;
@@ -48,7 +47,10 @@ import tools.jackson.databind.node.ObjectNode;
 public class HomeMomentsService {
     /** Thứ tự khối trên trang chủ; FE đặt mỗi slot ở một vị trí riêng giữa các section. */
     static final List<String> SLOTS = List.of("reorder", "forYou", "recentlyViewed", "favorites");
-    /** Đọc danh sách song song: chủ yếu chờ DB nên dùng virtual thread. */
+    /**
+     * Đọc 4 danh sách cùng lúc thay vì lần lượt, vì phần lớn thời gian là chờ DB trả kết quả.
+     * Virtual thread là luồng "nhẹ" của Java 21+: tạo rất rẻ, phù hợp cho việc chờ I/O như thế này.
+     */
     private static final ExecutorService LOADERS = Executors.newVirtualThreadPerTaskExecutor();
 
     private record Slot(String slot, List<Map<String, Object>> rows) {
@@ -98,6 +100,7 @@ public class HomeMomentsService {
     public void run(UUID customerId, UiProfile profile, String locale, EventSink sink) throws IOException {
         long started = System.nanoTime();
         // Bốn danh sách đọc song song; khối nào có dữ liệu trước gửi trước (CUSTOM home_moment), không chờ cả bốn.
+        // CompletionService trả kết quả theo thứ tự việc nào XONG trước (take()), không theo thứ tự đã submit.
         CompletionService<Slot> loading = new ExecutorCompletionService<>(LOADERS);
         for (String slot : SLOTS) {
             loading.submit(() -> {
