@@ -1,10 +1,10 @@
 package com.se203730.mvc.generateuibe.features.ai.service.orchestration;
 
-import static com.se203730.mvc.generateuibe.features.ai.service.orchestration.GenerativeUiService.*;
-import com.se203730.mvc.generateuibe.features.ai.service.orchestration.GenerativeUiService.Intent;
-import com.se203730.mvc.generateuibe.features.ai.service.orchestration.GenerativeUiService.Route;
-import com.se203730.mvc.generateuibe.features.ai.service.orchestration.GenerativeUiService.WantedItem;
+import static com.se203730.mvc.generateuibe.features.ai.service.orchestration.IntentCodes.*;
+
+import com.se203730.mvc.generateuibe.features.ai.dto.RunAgentInput.AgentState;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import com.se203730.mvc.generateuibe.features.ai.dto.RunAgentInput.ChatMessage;
 import com.se203730.mvc.generateuibe.features.ai.service.tools.PageDataTool;
 import com.se203730.mvc.generateuibe.features.ai.service.tools.NutritionCriteria;
@@ -22,6 +22,56 @@ import tools.jackson.databind.JsonNode;
 /** Hàm thuần đọc ý định, từ khóa và số lượng trong câu của khách. Không gọi DB hay model. */
 final class AgentRules {
     private AgentRules() {}
+
+    // ---------- Hằng số và mẫu câu (so trên câu đã bỏ dấu, chữ thường; xem normalized) ----------
+
+    /** Số lượt hội thoại gần nhất gửi kèm cho model. */
+    static final int HISTORY_TURNS = 6;
+    /** Đặt nhanh tối đa bao nhiêu mặt hàng trong một câu. */
+    static final int QUICK_ORDER_MAX_ITEMS = 10;
+    /** Danh sách riêng của khách; trang chủ đã có bán chạy, flash sale, danh mục, combo nên khối nhúng không lặp lại. */
+    static final Set<String> PERSONAL_LISTS = Set.of("/forYou", "/recentlyViewed", "/reorder", "/favorites");
+    /** Mã đơn vị bán → chữ tiếng Việt hiển thị cho khách. */
+    static final Map<String, String> UNIT_VI = Map.ofEntries(Map.entry("KG", "kg"), Map.entry("BOTTLE", "chai"),
+            Map.entry("PIECE", "cái"), Map.entry("PACK", "gói"), Map.entry("TRAY", "khay"), Map.entry("BOX", "hộp"),
+            Map.entry("BAG", "túi"), Map.entry("CAN", "lon"), Map.entry("TIN", "hộp thiếc"), Map.entry("TUB", "hũ"),
+            Map.entry("CASE", "thùng"), Map.entry("COMBO", "combo"));
+
+    /** "Đặt hết số lượng hiện có", "lấy toàn bộ hàng còn trong kho", "all available stock". */
+    static final Pattern ALL_STOCK = Pattern.compile(
+            "\\b(het|toan bo|tat ca)\\b[a-z ]{0,25}?\\b(hien co|con lai|dang co|trong kho|ton kho|kho con)\\b"
+                    + "|\\ball (the )?(available|remaining|in stock|stock)\\b|\\bentire stock\\b");
+    /** Từ cho thấy khách muốn so sánh: "so sánh", "vs", "bên nào ngon hơn"… */
+    static final Pattern COMPARE_CUE = Pattern.compile(
+            "\\b(so sanh|so voi|vs|versus|compare|hay hon|tot hon|ngon hon|ben nao|hang nao|thuong hieu nao|which brand)\\b");
+    /** Nhắc tới danh sách yêu thích của khách. */
+    static final Pattern FAVORITES = Pattern.compile(
+            "\\b(yeu thich|ua thich|da luu|tha tim|favou?rites?|wish ?list|saved)\\b");
+    /** Động từ đặt hàng: "đặt", "mua", "thêm", "order"… */
+    static final Pattern ORDER_VERB = Pattern.compile(
+            "\\b(dat|mua|them|lay|cho vao gio|bo vao gio|order|buy|add|get)\\b");
+    /** "Mỗi món 5 thùng", "each 10": số lượng áp cho từng món. */
+    static final Pattern EACH_QUANTITY = Pattern.compile(
+            "\\b(?:moi|each|per)\\b[^0-9]{0,40}?(\\d+)\\b");
+    /** "Được yêu thích nhất", "most favorite": món bán chạy chung, không phải danh sách yêu thích của khách. */
+    static final Pattern POPULAR = Pattern.compile(
+            "\\b(yeu thich nhat|ua thich nhat|duoc \\w+ ?\\w* ?yeu thich|duoc yeu thich|most|popular|best)\\b");
+    static final Pattern DIGITS = Pattern.compile("\\d+");
+
+    /**
+     * Lựa chọn hiển thị của phiên: điều khách vừa nói (slot) thắng trạng thái FE gửi lại.
+     * Chỉ nhận view grid/table và density compact/comfortable; giá trị khác bị bỏ.
+     */
+    static Map<String, Object> preference(Intent intent, AgentState state) {
+        Map<String, Object> preference = new LinkedHashMap<>();
+        String view = slot(intent, "target_view");
+        String density = slot(intent, "density");
+        if (view.isBlank() && state != null && state.view() != null) view = state.view();
+        if (density.isBlank() && state != null && state.density() != null) density = state.density();
+        if (Set.of("grid", "table").contains(view)) preference.put("view", view);
+        if (Set.of("compact", "comfortable").contains(density)) preference.put("density", density);
+        return preference;
+    }
 
     static String navigateText(String page, String locale) {
         boolean en = "en".equals(locale);
@@ -63,23 +113,27 @@ final class AgentRules {
                 && (!slot(intent, "product_name").isBlank() || intent.slots().path("product_names").size() > 0);
     }
 
+    // "Thêm sữa và kiểm tra giá trứng": chỉ sữa được đưa vào giỏ.
+    private static final Set<String> ORDER_ACTIONS = Set.of("ADD_TO_CART", "CREATE_RFQ");
+
     static List<WantedItem> wantedItems(Intent intent) {
+        if (intent.needsClarification()) return List.of();
         List<WantedItem> items = new ArrayList<>();
         for (JsonNode part : intent.requests()) {
-            if (!ORDERABLE_REQUESTS.contains(part.path("intent").asString(""))) continue;
+            if (!ORDER_ACTIONS.contains(part.path("intent").asString(""))) continue;
             String subject = part.path("subject").asString("").trim();
             if (subject.isBlank() || items.stream().anyMatch(item -> item.subject().equalsIgnoreCase(subject))) continue;
             JsonNode quantity = part.path("quantity");
             items.add(new WantedItem(subject, quantity.isNumber() && quantity.asDouble() > 0
-                    ? java.math.BigDecimal.valueOf(quantity.asDouble()) : null));
+                    ? quantity.decimalValue() : null));
         }
-        if (items.isEmpty()) {
+        if (intent.requests().isEmpty()) {
             List<String> names = new ArrayList<>(wordList(intent.slots().path("product_names")));
             if (names.isEmpty() && !slot(intent, "product_name").isBlank()) names.add(slot(intent, "product_name"));
             JsonNode quantity = intent.slots().path("quantity");
             for (String name : names) {
                 items.add(new WantedItem(name, names.size() == 1 && quantity.isNumber() && quantity.asDouble() > 0
-                        ? java.math.BigDecimal.valueOf(quantity.asDouble()) : null));
+                        ? quantity.decimalValue() : null));
             }
         }
         return items.stream().limit(QUICK_ORDER_MAX_ITEMS).toList();
@@ -115,7 +169,7 @@ final class AgentRules {
             if (value.signum() > 0) return value;
         }
         JsonNode quantity = intent.slots().path("quantity");
-        return quantity.isNumber() && quantity.asDouble() > 0 ? java.math.BigDecimal.valueOf(quantity.asDouble()) : null;
+        return quantity.isNumber() && quantity.asDouble() > 0 ? quantity.decimalValue() : null;
     }
 
     static java.math.BigDecimal decimal(Object value, java.math.BigDecimal fallback) {

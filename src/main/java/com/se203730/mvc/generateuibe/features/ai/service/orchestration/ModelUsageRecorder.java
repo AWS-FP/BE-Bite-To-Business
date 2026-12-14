@@ -10,7 +10,11 @@ import org.springframework.stereotype.Component;
  * Ghi mỗi lần gọi model vào ai_model_requests, kèm lượt hỏi (run_id), cuộc trò chuyện (thread_id) và bước (stage).
  *
  * <p>Pipeline chạy trọn một lượt hỏi trên một luồng, nên run/thread/stage được giữ trong ThreadLocal:
- * {@link #begin} lúc bắt đầu lượt, {@link #stage} trước mỗi lần gọi model, {@link #end} trong finally.
+ * {@link #begin} lúc bắt đầu lượt, {@link #stage} trước mỗi lần gọi model, {@link #end} trong finally.</p>
+ *
+ * <p>ThreadLocal là biến mà mỗi luồng có một bản riêng. Nhờ vậy nhiều khách hỏi cùng lúc (mỗi người một luồng)
+ * không bị lẫn runId của nhau, và không phải truyền runId qua tham số của mọi hàm trong pipeline.
+ * Bắt buộc gọi {@link #end} trong finally, nếu không luồng được dùng lại sẽ mang runId cũ.</p>
  * Lỗi ghi log không bao giờ làm hỏng câu trả lời cho khách.
  */
 @Component
