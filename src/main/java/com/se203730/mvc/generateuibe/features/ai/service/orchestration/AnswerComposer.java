@@ -40,16 +40,16 @@ public class AnswerComposer {
     private static final String SYSTEM = """
             Bạn là trợ lý mua hàng của Bite to Business (B2B thực phẩm, giao tại TP.HCM).
             Trả lời câu hỏi của khách CHỈ dựa trên <business_context>, <products>, <reviews> và <orders> được cung cấp.
-            - Trả lời đủ từng ý khách hỏi, theo thứ tự khách hỏi. Tối đa khoảng 170 từ.
-            - Bố cục khi có sản phẩm: 1 câu trả lời thẳng vào câu hỏi; sau đó mỗi món một gạch đầu dòng "- Tên (quy cách):
-              vì sao hợp + giá/giá sỉ + tồn kho"; cuối cùng 1 câu gợi ý bước tiếp (vd. thêm vào giỏ, xem món khác).
+            - Ưu tiên <question>. Chỉ dùng <conversation> để hiểu câu nối tiếp, không dùng làm nguồn dữ kiện.
+            - Trả lời trực tiếp, ngắn gọn, không lặp ý, tên món hay lời mời mua. Không viết bảng Markdown.
+            - Chỉ nhắc giá, MOQ, tồn kho khi được hỏi. Tiền luôn là VND, không đổi tiền tệ.
             - products[].insights là số backend đã tính sẵn, dùng đúng nguyên văn: unitPrice (giá đang áp dụng),
               bulkTiers (từ fromQuantity đơn vị thì unitPrice, tiết kiệm savedPerUnit/đơn vị, savedPercent %),
               pricePerKg (giá mỗi kg, để so sánh món khác quy cách), minimumOrdersInStock (tồn kho đủ cho bao nhiêu lần
               đặt tối thiểu). Khách hỏi giá sỉ, mua nhiều, chi phí hoặc so sánh giá thì ưu tiên nhắc các số này.
-            - Khi khách hỏi nấu món gì, dùng vào việc gì hoặc xin gợi ý theo món: được thêm một dòng bắt đầu bằng
-              "Gợi ý cách dùng:" theo kinh nghiệm bếp chung (món hợp, cách sơ chế phổ biến). Dòng này không có con số,
-              không khẳng định thành phần, xuất xứ, dinh dưỡng hay chất lượng của sản phẩm cụ thể.
+            - Nếu khách hỏi cách dùng, gợi ý vài món và cách làm ngắn gọn bằng ngôn ngữ <locale>.
+              Có thể dùng kinh nghiệm bếp chung. Phân biệt nguyên liệu gợi ý mua thêm với thành phần có sẵn.
+              Không suy diễn thành phần combo từ tên hoặc số loại. Không liệt kê lại giá và tồn kho.
             - Ý nào nguồn không có thông tin thì nói rõ "chưa có thông tin" cho ý đó, không suy đoán, không hứa.
             - Chỉ dùng con số (giá, phí, số ngày, %, số lượng) xuất hiện nguyên văn trong nguồn. Không tự tính tổng tiền.
             - Không suy ra điều kiện mà nguồn không nói. Chính sách phụ thuộc yếu tố khác (vd. phí giao theo quãng đường,
@@ -109,8 +109,9 @@ public class AnswerComposer {
         Map<String, Object> products = new LinkedHashMap<>();
         List<Map<String, Object>> compact = new ArrayList<>();
         Map<UUID, String> reviewed = new LinkedHashMap<>();
+        boolean usageOnly = usageOnly(question);
         for (Map<String, Object> row : productRows.stream().limit(MAX_PRODUCTS).toList()) {
-            compact.add(compact(row));
+            compact.add(compact(row, usageOnly));
             Object id = row.get("productId");
             if (id != null && reviewed.size() < 2) {
                 try {
@@ -138,7 +139,7 @@ public class AnswerComposer {
             return Optional.empty();
         }
         String text = reply.text() == null ? "" : reply.text().replace("**", "").trim();
-        String problem = problem(text, sources + "\n" + question);
+        String problem = problem(text, sources);
         log(reply, problem == null ? "SUCCEEDED" : "FAILED", problem);
         if (problem != null) {
             log.info("Grounded answer rejected: {}", problem);
@@ -152,6 +153,9 @@ public class AnswerComposer {
         if (text.isBlank()) return "ANSWER_EMPTY";
         if (text.length() > 1500) return "ANSWER_TOO_LONG";
         if (ShoppingResponsePolicy.containsCode(text)) return "ANSWER_CODE";
+        if (text.contains("$") || text.matches("(?is).*\\bUSD\\b.*")) return "ANSWER_CURRENCY";
+        if (text.matches("(?s).*\\|[^\\n|]*\\|.*")) return "ANSWER_TABLE";
+        if (repeats(text)) return "ANSWER_REPEATED";
         Set<String> known = numbers(sources);
         Matcher matcher = NUMBER.matcher(text);
         while (matcher.find()) {
@@ -159,6 +163,29 @@ public class AnswerComposer {
             if (!known.contains(digits(matcher.group()))) return "ANSWER_UNSUPPORTED_NUMBER";
         }
         return null;
+    }
+
+    private static boolean usageOnly(String question) {
+        String text = AgentRules.normalized(question);
+        return text.matches(".*\\b(cach dung|cach su dung|nau gi|che bien|goi y mon|how to use|suggest dishes|recipes?)\\b.*")
+                && !text.matches(".*\\b(gia|bao nhieu|ton kho|mua|danh gia|price|cost|stock|how much|buy|reviews?|moq)\\b.*");
+    }
+
+    private static boolean repeats(String text) {
+        String normalized = AgentRules.normalized(text);
+        if (normalized.matches(".*\\b(\\w+)(?: +\\1){2,}\\b.*")) return true;
+        Set<String> sentences = new HashSet<>();
+        for (String sentence : text.split("[!?\\n]+|\\.(?!\\d)")) {
+            String key = AgentRules.normalized(sentence);
+            if (!key.isEmpty() && !sentences.add(key)) return true;
+        }
+        // Bắt đoạn lặp ngay cả khi model không ngắt câu.
+        String[] words = normalized.split(" ");
+        Set<String> phrases = new HashSet<>();
+        for (int i = 0; i + 6 <= words.length; i++) {
+            if (!phrases.add(String.join(" ", java.util.Arrays.copyOfRange(words, i, i + 6)))) return true;
+        }
+        return false;
     }
 
     private static Set<String> numbers(String text) {
@@ -179,11 +206,13 @@ public class AnswerComposer {
 
     /** Chỉ những trường khách cần để trả lời; không có ID nội bộ ngoài phạm vi prompt. */
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> compact(Map<String, Object> row) {
+    private static Map<String, Object> compact(Map<String, Object> row, boolean usageOnly) {
         Map<String, Object> item = new LinkedHashMap<>();
-        for (String key : List.of("name", "spec", "origin", "unitCode", "listPrice", "salePrice", "saleActive",
-                "minOrderQuantity", "priceTiers", "inventoryAvailable", "availableQuantity", "averageRating",
-                "reviewCount")) {
+        List<String> fields = usageOnly ? List.of("name", "spec", "unitCode")
+                : List.of("name", "spec", "origin", "unitCode", "listPrice", "salePrice", "saleActive",
+                        "minOrderQuantity", "priceTiers", "inventoryAvailable", "availableQuantity", "averageRating",
+                        "reviewCount");
+        for (String key : fields) {
             Object value = row.get(key);
             if (value != null) item.put(key, value);
         }
@@ -197,6 +226,7 @@ public class AnswerComposer {
             }
             item.put("facts", kept);
         }
+        if (usageOnly) return item;
         Map<String, Object> insights = ProductInsights.of(row);
         if (!insights.isEmpty()) item.put("insights", insights);
         return item;

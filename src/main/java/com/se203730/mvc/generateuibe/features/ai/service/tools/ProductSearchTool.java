@@ -57,7 +57,13 @@ public class ProductSearchTool {
             String query) {
     }
 
-    /** Tìm theo một hoặc nhiều từ khóa (so sánh nhiều sản phẩm), gộp kết quả không trùng. */
+    /** Cùng xếp hạng với trang chủ: số lượng bán trong đơn hoàn tất 30 ngày qua. */
+    public SearchResult bestSellers(String locale) {
+        List<UUID> ids = home.bestSellingProducts(4).stream().map(row -> row.productId()).toList();
+        return result(cards(ids, locale), "en".equals(locale) ? "Best sellers" : "Sản phẩm bán chạy", "relevance");
+    }
+
+    /** Tìm theo từ khóa và gộp kết quả không trùng. */
     public SearchResult search(List<String> keywords, String sort, int size, String locale) {
         boolean hasTerms = keywords.stream().anyMatch(term -> term != null && !term.isBlank());
         String safeSort = sort != null && SORTS.contains(sort) ? sort : hasTerms ? "relevance" : "name_asc";

@@ -18,9 +18,6 @@ public class AiModelRequest {
     @Id
     private UUID id;
 
-    @Column(name = "session_id")
-    private UUID sessionId;
-
     @Column(name = "model_id", nullable = false)
     private String modelId;
 

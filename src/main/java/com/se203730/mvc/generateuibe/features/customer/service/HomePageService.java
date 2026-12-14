@@ -28,6 +28,10 @@ public class HomePageService {
         return repository.rankedProducts(categories, keyword, sort, limit);
     }
 
+    public List<HomePageProductResponse> bestSellingProducts(int limit) {
+        return repository.bestSellingProducts(limit);
+    }
+
     public HomePageResponse home() {
         List<HomePageProductResponse> bestSelling = repository.bestSellingProducts(FEATURED_LIMIT);
         List<HomePageProductResponse> deepDiscount = repository.deepDiscountProducts(FEATURED_LIMIT);

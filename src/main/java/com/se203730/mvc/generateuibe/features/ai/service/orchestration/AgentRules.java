@@ -14,6 +14,7 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import com.se203730.mvc.generateuibe.features.ai.service.context.ShoppingResponsePolicy;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -26,7 +27,7 @@ final class AgentRules {
     // ---------- Hằng số và mẫu câu (so trên câu đã bỏ dấu, chữ thường; xem normalized) ----------
 
     /** Số lượt hội thoại gần nhất gửi kèm cho model. */
-    static final int HISTORY_TURNS = 6;
+    static final int HISTORY_TURNS = 3;
     /** Đặt nhanh tối đa bao nhiêu mặt hàng trong một câu. */
     static final int QUICK_ORDER_MAX_ITEMS = 10;
     /** Danh sách riêng của khách; trang chủ đã có bán chạy, flash sale, danh mục, combo nên khối nhúng không lặp lại. */
@@ -253,7 +254,7 @@ final class AgentRules {
         if (distinct.size() >= 2 || intent.slots().path("info_topics").size() > 0) return true;
         return wantsReviews(intent, latest) || normalized(latest).matches(
                 ".*\\b(nen|phu hop|hop voi|tot hon|ngon hon|hon|khac nhau|khac gi|tai sao|vi sao|bao lau|the nao|nhu nao|"
-                        + "co duoc khong|which|better|should|why|how long|difference)\\b.*");
+                        + "co duoc khong|which|better|should|why|how long|difference|how to use|suggest dishes|cach dung|nau gi|che bien)\\b.*");
     }
 
     static boolean wantsReviews(Intent intent, String latest) {
@@ -271,6 +272,20 @@ final class AgentRules {
         return Normalizer.normalize(text.toLowerCase(Locale.ROOT), Normalizer.Form.NFD)
                 .replaceAll("\\p{M}+", "").replace('đ', 'd').replaceAll("[^a-z0-9]+", " ").trim();
     }
+
+    static boolean unrelatedQuestion(String latest) {
+        String text = normalized(latest);
+        return text.matches(".*\\b(cach (de )?co nguoi yeu|lam sao (de )?co nguoi yeu|cach tan gai|"
+                + "how (do i|to|can i) (get|find) (a )?(girlfriend|boyfriend|date))\\b.*");
+    }
+
+    static boolean asksForBestSellers(String latest) {
+        return normalized(latest).matches("(?:(?:cho|toi|tui|minh|xem|goi y|tim|top|cac|nhung|san pham|mon|nao|hang|"
+                + "show|me|the|some|what|are|your|our|products|here) )*"
+                + "(?:ban chay(?: nhat)?|best sellers?|best selling|most popular|famous)"
+                + "(?: (?:products|items|now|on|the|website|site|shop|tren|web|cua|hien nay|la gi|nao|di|voi))*");
+    }
+
 
     static boolean isGeneralBrowse(String latest) {
         return Set.of("goi y trang mua sam phu hop voi toi", "goi y cho toi", "goi y cho tui", "trang chu", "goi y mua sam",
@@ -444,19 +459,19 @@ final class AgentRules {
                 : "Mình tìm thấy " + result.resultCount() + " sản phẩm cho “" + result.query() + "”.";
     }
 
-    /** Ngắn hạn: 6 lượt gần nhất (mỗi lượt tối đa 500 ký tự) làm ngữ cảnh hội thoại cho bước nhận diện ý định. */
+    /** Chỉ lấy câu khách gần nhất. Không đưa lời quảng cáo, giá cũ hoặc lỗi của AI trở lại prompt. */
     static String history(List<ChatMessage> messages) {
-        StringBuilder text = new StringBuilder();
-        int from = Math.max(0, messages.size() - 1 - HISTORY_TURNS);
-        for (ChatMessage message : messages.subList(from, messages.size() - 1)) {
-            String content = message.content() == null ? "" : message.content().trim();
-            if (content.length() > 500) {
-                content = content.substring(0, 500);
-            }
-            text.append("user".equals(message.role()) ? "user" : "assistant").append(": ").append(content)
-                    .append('\n');
+        List<String> recent = new ArrayList<>();
+        for (int i = messages.size() - 2; i >= 0 && recent.size() < HISTORY_TURNS; i--) {
+            ChatMessage message = messages.get(i);
+            if (!"user".equals(message.role()) || message.content() == null) continue;
+            String content = message.content().trim();
+            if (unrelatedQuestion(content) || ShoppingResponsePolicy.outsideShopping(content)
+                    || asksForBestSellers(content)) break;
+            if (!content.isBlank()) recent.add("user: " + content.substring(0, Math.min(content.length(), 300)));
         }
-        return text.toString().trim();
+        java.util.Collections.reverse(recent);
+        return String.join("\n", recent);
     }
 
     static String slot(Intent intent, String name) {

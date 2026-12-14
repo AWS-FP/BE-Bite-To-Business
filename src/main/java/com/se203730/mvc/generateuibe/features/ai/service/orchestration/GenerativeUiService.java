@@ -20,10 +20,8 @@ import com.se203730.mvc.generateuibe.features.ai.service.tools.OrderStatusTool;
 import com.se203730.mvc.generateuibe.features.ai.service.tools.ProductSearchTool;
 import com.se203730.mvc.generateuibe.features.ai.service.tools.ProductSearchTool.SearchResult;
 import java.io.IOException;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -68,7 +66,6 @@ public class GenerativeUiService {
     private final AiPageService pages;
     private final QuickOrderService quickOrders;
     private final PageTranslator translator;
-    private final ProductFinder finder;
     private final CurrentProductContext currentProduct;
     private final PageWidgets widgets;
     private final ObjectMapper mapper;
@@ -78,7 +75,7 @@ public class GenerativeUiService {
             ProductSearchTool products, UiProfileService profiles, AnswerComposer answers, OrderStatusTool orders,
             BrandInsightTool brandInsight, HomeMomentsService moments, IntentClassifier classifier,
             ChatUiService chat, AiPageService pages, QuickOrderService quickOrders, PageTranslator translator,
-            ProductFinder finder, CurrentProductContext currentProduct, PageWidgets widgets, ObjectMapper mapper) {
+            CurrentProductContext currentProduct, PageWidgets widgets, ObjectMapper mapper) {
         this.bedrock = bedrock;
         this.library = library;
         this.validator = validator;
@@ -93,7 +90,6 @@ public class GenerativeUiService {
         this.pages = pages;
         this.quickOrders = quickOrders;
         this.translator = translator;
-        this.finder = finder;
         this.currentProduct = currentProduct;
         this.widgets = widgets;
         this.mapper = mapper;
@@ -158,7 +154,19 @@ public class GenerativeUiService {
             return;
         }
 
+        // Câu lạc đề không phải từ khóa tìm kiếm. Không dùng lại sản phẩm hoặc lệnh đặt hàng cũ.
+        if (AgentRules.unrelatedQuestion(latest) || AgentRules.asksForBestSellers(latest)) {
+            showBestSellers(locale, AgentRules.unrelatedQuestion(latest), sink);
+            return;
+        }
+
         UiProfile profile = personalize ? profiles.profile(customerId, null) : UiProfile.empty();
+        if (pageMode && state != null && "table".equals(state.view()) && state.lastQuery() != null && !state.lastQuery().isBlank()) {
+            Intent compare = new Intent(List.of("COMPARE_PRODUCTS"), mapper.createObjectNode(), mapper.createArrayNode(),
+                    false, null);
+            pages.generate(compare, latest, state, locale, customerId, personalize, profile, sink);
+            return;
+        }
         // Câu duyệt chung ("gợi ý cho tôi", /ai mặc định) luôn dựng trang, không qua phân loại: kết quả phân loại
         // dao động (lúc ra trang, lúc ra câu chữ) khiến khối "Dành riêng cho bạn" lúc hiện lúc không.
         if (pageMode && AgentRules.isGeneralBrowse(latest)) {
@@ -179,7 +187,7 @@ public class GenerativeUiService {
             return;
         }
         if (classified.intents().isEmpty()) {
-            answerFreeQuestion(latest, history, locale, customerId, sink);
+            showBestSellers(locale, true, sink);
             return;
         }
         // Ở trang chi tiết sản phẩm, "món này" là sản phẩm đang xem.
@@ -200,7 +208,7 @@ public class GenerativeUiService {
             return;
         }
         if (intent.intents().contains("COMPARE_PRODUCTS") || "table".equals(AgentRules.slot(intent, "target_view"))) {
-            openComparison(intent, latest, history, state, locale, sink);
+            openComparison(intent, latest, state, locale, sink);
             return;
         }
         log.info("AI intent {} → {}", intent.intents(), route);
@@ -223,29 +231,18 @@ public class GenerativeUiService {
         sendSnapshot(sink, locale, state, intent.intents());
     }
 
-    /**
-     * Câu so sánh trong khung chat: trả lời ngắn (nếu khách hỏi "cái nào hợp … hơn") rồi gửi CUSTOM
-     * {@code open_ai_page} để FE mở trang so sánh đầy đủ (do {@link AiPageService} dựng).
-     */
-    private void openComparison(Intent intent, String latest, String history, AgentState state, String locale,
+    // Trang so sánh lấy giá thật một lần. Chat không cần tạo thêm bảng chữ.
+    private void openComparison(Intent intent, String latest, AgentState state, String locale,
             EventSink sink) throws IOException {
-        String subject = AgentRules.slot(intent, "product_name");
-        if (subject.isBlank() && !intent.slots().path("product_names").isEmpty()) {
-            subject = String.join(", ", AgentRules.wordList(intent.slots().path("product_names")));
-        }
+        String subject = String.join(", ", AgentRules.wordList(intent.slots().path("product_names")));
+        if (subject.isBlank()) subject = AgentRules.slot(intent, "product_name");
         if (subject.isBlank() && state != null && state.lastQuery() != null) subject = state.lastQuery();
-        String verdict = null;
-        if (AgentRules.wantsGroundedAnswer(intent, latest) && !subject.isBlank()) {
-            List<String> names = Arrays.stream(subject.split(",")).map(String::trim).filter(name -> !name.isBlank()).toList();
-            SearchResult compared = products.withFacts(
-                    finder.find(intent, names, AgentRules.attributes(intent, names), "", locale, 8), locale, 8);
-            verdict = answers.compose(latest, history, locale, AgentRules.rows(compared),
-                    AgentRules.wantsReviews(intent, latest)).orElse(null);
+        if (subject.isBlank()) {
+            sendText(sink, "en".equals(locale) ? "Which products would you like to compare?"
+                    : "Bạn muốn so sánh những sản phẩm nào?");
+            return;
         }
-        boolean en = "en".equals(locale);
-        sendText(sink, verdict != null
-                ? verdict + (en ? "\n\nOpening the full comparison page." : "\n\nMình mở trang so sánh đầy đủ để bạn xem chi tiết nhé.")
-                : en ? "Opening a dedicated comparison page." : "Mình mở trang so sánh riêng để bạn xem đầy đủ nhé.");
+        sendText(sink, "en".equals(locale) ? "Opening the comparison table." : "Mình mở bảng so sánh nhé.");
         sink.send(event("CUSTOM", "name", "open_ai_page", "value",
                 Map.of("prompt", latest, "subject", subject, "view", "table")));
     }
@@ -304,25 +301,19 @@ public class GenerativeUiService {
         }
     }
 
-    /**
-     * Câu không xếp được vào ý định nào: tìm sản phẩm theo chính câu khách (không có thì tìm món gần giống), lấy đơn
-     * của khách nếu câu nhắc tới đơn/giao hàng, rồi để AI soạn câu trả lời từ dữ liệu đó và business-context.
-     * AI không trả lời được từ nguồn thì từ chối lịch sự.
-     */
-    private void answerFreeQuestion(String latest, String history, String locale, UUID customerId, EventSink sink)
-            throws IOException {
-        SearchResult found = products.search(List.of(latest), "relevance", 6, locale);
-        if (found.resultCount() == 0) found = finder.alternatives(List.of(latest), locale);
-        boolean aboutOrders = AgentRules.normalized(latest)
-                .matches(".*\\b(don|don hang|giao hang|thanh toan|order|delivery|payment)\\b.*");
-        List<Map<String, Object>> orderRows = customerId != null && aboutOrders ? orders.recent(customerId, locale) : List.of();
-        Optional<String> reply = answers.compose(latest, history, locale, AgentRules.rows(found), false, orderRows);
-        if (reply.isEmpty()) {
-            refuse(sink, locale);
-            return;
+    private void showBestSellers(String locale, boolean unrelated, EventSink sink) throws IOException {
+        boolean en = "en".equals(locale);
+        SearchResult best = products.bestSellers(locale);
+        if (best.resultCount() == 0) {
+            sendText(sink, en ? "No best sellers are available right now. What food are you looking for?"
+                    : "Hiện chưa có danh sách bán chạy. Bạn muốn tìm thực phẩm nào?");
+        } else {
+            String intro = unrelated ? (en ? "I can help with food shopping. " : "Mình có thể hỗ trợ bạn mua thực phẩm. ") : "";
+            sendText(sink, intro + (en ? "Here are some of our best sellers from the last 30 days."
+                    : "Đây là một số sản phẩm bán chạy trong 30 ngày qua."));
+            chat.sendDefaultList(best, sink);
         }
-        sendText(sink, reply.get());
-        if (found.resultCount() > 0) chat.sendDefaultList(found, sink);
+        sendSnapshot(sink, locale, null, List.of("BEST_SELLERS"));
     }
 
     private void refuse(EventSink sink, String locale) throws IOException {

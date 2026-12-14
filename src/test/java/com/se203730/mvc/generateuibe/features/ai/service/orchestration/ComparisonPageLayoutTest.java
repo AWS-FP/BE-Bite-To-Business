@@ -20,9 +20,9 @@ class ComparisonPageLayoutTest {
         var rows = List.<Map<String, Object>>of(
                 Map.of("productId", "a", "name", "Bột Thịt Gà Ajinomoto 1kg", "priceAvailable", true),
                 Map.of("productId", "b", "name", "Bột Chanh Knorr 400g", "priceAvailable", true));
-        var components = ComparisonPageLayout.components(rows, true, false, false);
+        var components = ComparisonPageLayout.components(rows, false, false);
 
-        assertEquals(List.of("header", "verdict-section", "cards-section", "table-section", "chart-section"),
+        assertEquals(List.of("header", "table-section", "cards-section", "chart-section"),
                 components.get(0).get("children"));
         var message = new A2uiLayouts(MAPPER).updateComponents("page-test", components);
         var validator = new A2uiValidator(new AiPromptLibrary(MAPPER, Set.of("APPROVED")));

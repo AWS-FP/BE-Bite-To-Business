@@ -48,7 +48,13 @@ class IntentClassifier {
      * @param context bối cảnh mua sắm của khách đăng nhập (xem {@link #shoppingContext}); rỗng với khách vãng lai
      */
     Intent classify(String history, String latest, AgentState state, Map<String, Object> context) {
-        String system = library.systemPrompt() + "\n\n" + library.intentPrompt();
+        String system = library.systemPrompt() + "\n\n" + library.intentPrompt() + """
+
+                Phân loại latest_message trước. Chỉ dùng conversation và last_query để hiểu câu nối tiếp
+                như 'loại nào rẻ hơn'. Không lặp ý định cũ, không lấy tên món từ lịch sử khi khách đổi chủ đề.
+                Nếu câu mới không liên quan mua thực phẩm, trả {"scope":"OUT_OF_SCOPE","intents":[]}.
+                Không dùng các từ chung như 'cách', 'làm sao', 'how' làm tên sản phẩm.
+                """;
         Map<String, Object> input = new LinkedHashMap<>();
         input.put("latest_message", latest);
         input.put("conversation", history);
@@ -57,18 +63,27 @@ class IntentClassifier {
         // Câu nhiều ý sinh nhiều "requests" nên cần đủ token; JSON hỏng (thường do bị cắt) thì thử lại một lần.
         ModelReply reply = model.call(system, model.json(input), 1800, 0F, "INTENT");
         JsonNode json = model.parseJson(reply.text());
-        if (json == null || !json.path("intents").isArray()) {
+        if (json == null || !json.path("intents").isArray() || !json.path("scope").isString()) {
             model.record(reply, "FAILED", "INTENT_PARSE");
             reply = model.call(system, model.json(input) + "\n\nChỉ trả đúng một JSON hợp lệ, ngắn gọn, tối đa 6 requests.",
                     1800, 0F, "INTENT");
             json = model.parseJson(reply.text());
         }
-        if (json == null || !json.path("intents").isArray() || !"SHOPPING".equals(json.path("scope").asString())) {
-            model.record(reply, "FAILED", json == null ? "INTENT_PARSE" : "INTENT_SCOPE");
+        if (json == null || !json.path("intents").isArray() || !json.path("scope").isString()) {
+            model.record(reply, "FAILED", "INTENT_PARSE");
+            throw new IllegalStateException("Invalid intent response");
+        }
+        if ("OUT_OF_SCOPE".equals(json.path("scope").asString())) {
+            model.record(reply, "SUCCEEDED", null);
             return new Intent(List.of(), mapper.createObjectNode(), mapper.createArrayNode(), false, null);
         }
+        Intent intent = IntentParser.parse(json, mapper);
+        if (!"SHOPPING".equals(json.path("scope").asString()) || intent.intents().isEmpty()) {
+            model.record(reply, "FAILED", "INTENT_UNKNOWN");
+            throw new IllegalStateException("Unknown shopping intent");
+        }
         model.record(reply, "SUCCEEDED", null);
-        return IntentParser.parse(json, mapper);
+        return intent;
     }
 
     /**

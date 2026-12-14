@@ -47,7 +47,6 @@ class AiPageService {
     private final ProductFinder finder;
     private final ProductSearchTool products;
     private final PageDataTool pageData;
-    private final AnswerComposer answers;
     private final A2uiValidator validator;
     private final AiPromptLibrary library;
     private final ModelGateway model;
@@ -55,13 +54,12 @@ class AiPageService {
     private final ObjectMapper mapper;
     private final A2uiLayouts layouts;
 
-    AiPageService(ProductFinder finder, ProductSearchTool products, PageDataTool pageData, AnswerComposer answers,
+    AiPageService(ProductFinder finder, ProductSearchTool products, PageDataTool pageData,
             A2uiValidator validator, AiPromptLibrary library, ModelGateway model, PageTranslator translator,
             ObjectMapper mapper) {
         this.finder = finder;
         this.products = products;
         this.pageData = pageData;
-        this.answers = answers;
         this.validator = validator;
         this.library = library;
         this.model = model;
@@ -134,14 +132,7 @@ class AiPageService {
         boolean comparisonPage = Boolean.TRUE.equals(data.summary().get("comparison"))
                 && data.lists().getOrDefault("/products", 0) > 0;
         if (comparisonPage) {
-            // Đoạn "Nhận xét nhanh" đi trong data model (/comparison/verdict), layout chỉ trỏ tới nó.
-            String verdict = comparisonVerdict(latest, found, data, locale);
-            if (verdict != null) {
-                Map<String, Object> dataModel = new LinkedHashMap<>(data.dataModel());
-                dataModel.put("comparison", Map.of("verdict", verdict));
-                data = new PageData(dataModel, data.summary(), data.lists(), data.query(), data.sort(), data.productNames());
-            }
-            components = comparisonLayout(data, verdict != null, locale, surfaceId);
+            components = comparisonLayout(data, locale, surfaceId);
         }
         if (components == null) {
             String profilePrompt = profile.personalized() ? model.json(profile.toPrompt(data.productNames())) : "null";
@@ -194,42 +185,21 @@ class AiPageService {
     }
 
     /**
-     * Đoạn "Nhận xét nhanh" cho trang so sánh, soạn bằng đúng hàm trợ lý chat dùng khi khách hỏi so sánh
-     * ({@link AnswerComposer#compose}). Hàm đó tự kiểm tra số liệu với dữ liệu sản phẩm.
-     *
-     * @param found kết quả tìm sản phẩm (null với câu hỏi dinh dưỡng, khi đó dùng dòng trong data model)
-     * @return đoạn nhận xét, hoặc null nếu không soạn được (trang vẫn hiện, chỉ thiếu khối này)
-     */
-    private String comparisonVerdict(String latest, SearchResult found, PageData data, String locale) {
-        try {
-            @SuppressWarnings("unchecked")
-            List<Map<String, Object>> rows = (List<Map<String, Object>>) data.dataModel().get("products");
-            // Kèm thông tin mô tả (bảo quản, xuất xứ…) để nhận xét có nội dung, không chỉ nhắc lại giá.
-            List<Map<String, Object>> facts = found == null ? rows : AgentRules.rows(products.withFacts(found, locale, 8));
-            return answers.compose(latest, "", locale, facts, false).orElse(null);
-        } catch (RuntimeException exception) {
-            log.warn("Comparison verdict unavailable: {}", exception.getClass().getSimpleName());
-            return null;
-        }
-    }
-
-    /**
      * Ghép trang so sánh theo bố cục cố định rồi kiểm tra bằng A2uiValidator như mọi trang AI khác.
      *
-     * @param hasVerdict data model đã có /comparison/verdict chưa
      * @return message updateComponents, hoặc null nếu không hợp lệ để nơi gọi quay về cách nhờ model xếp bố cục
      */
-    private JsonNode comparisonLayout(PageData data, boolean hasVerdict, String locale, String surfaceId) {
+    private JsonNode comparisonLayout(PageData data, String locale, String surfaceId) {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> rows = (List<Map<String, Object>>) data.dataModel().get("products");
         @SuppressWarnings("unchecked")
         List<String> topics = (List<String>) data.summary().getOrDefault("infoTopics", List.of());
         JsonNode message = layouts.updateComponents(surfaceId,
-                ComparisonPageLayout.components(rows, hasVerdict, topics.contains("nutrition"), "en".equals(locale)));
+                ComparisonPageLayout.components(rows, topics.contains("nutrition"), "en".equals(locale)));
         List<String> errors = validator.validate(message, data.lists(), true);
         if (!errors.isEmpty()) {
-            log.warn("Comparison layout rejected, falling back to model layout: {}", errors);
-            return null;
+            log.warn("Comparison layout rejected, falling back to default layout: {}", errors);
+            return layouts.defaultPageLayout(data, data.query(), surfaceId);
         }
         return message;
     }
