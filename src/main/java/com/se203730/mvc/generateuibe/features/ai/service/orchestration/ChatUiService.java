@@ -116,7 +116,7 @@ class ChatUiService {
         String surfaceId = AgUiEvents.newSurfaceId("chat");
         Intent shown = new Intent(intent.intents(), intent.slots(), intent.requests(), false, null);
         String profilePrompt = profile.personalized() ? model.json(profile.toPrompt(Map.of())) : "null";
-        JsonNode components = generateComponents(shown, latest, result, preference, profilePrompt, surfaceId);
+        JsonNode components = generateComponents(shown, latest, result, preference, profilePrompt, locale, surfaceId);
 
         // 4. Câu trả lời chữ: câu nhiều ý/hỏi thông tin thì trả lời bằng dữ liệu thật (facts, đánh giá, chính sách).
         String text = null;
@@ -185,12 +185,13 @@ class ChatUiService {
      * A2uiValidator. Sai thì gửi danh sách lỗi để model sửa đúng 1 lần, sau đó dùng bố cục mặc định.
      */
     private JsonNode generateComponents(Intent intent, String latest, SearchResult result,
-            Map<String, Object> preference, String profilePrompt, String surfaceId) {
+            Map<String, Object> preference, String profilePrompt, String locale, String surfaceId) {
         String system = systemPrompt(intent, result.resultCount(), !preference.isEmpty());
         String user = "<latest_message>\n" + latest + "\n</latest_message>\n<intent>\n" + model.json(IntentParser.toJson(intent))
                 + "\n</intent>\n<data_model_summary>\n" + model.json(result.summary()) + "\n</data_model_summary>\n"
                 + "<ui_preference>\n" + (preference.isEmpty() ? "null" : model.json(preference)) + "\n</ui_preference>\n"
                 + "<ui_profile>\n" + profilePrompt + "\n</ui_profile>\n"
+                + "<locale>" + locale + "</locale>\n"
                 + "<surface_id>" + surfaceId + "</surface_id>";
         String prompt = user;
         for (int attempt = 1; attempt <= 2; attempt++) {
@@ -204,23 +205,16 @@ class ChatUiService {
             if (message != null && message.path("updateComponents").isObject()) {
                 ((ObjectNode) message.path("updateComponents")).put("surfaceId", surfaceId);
             }
-            List<String> errors = validator.validate(message, result.resultCount());
-            if (message != null) {
-                for (JsonNode component : message.path("updateComponents").path("components")) {
-                    if ("ProductTable".equals(component.path("component").asString())) {
-                        errors.add("Chat dùng ProductList hoặc ProductCarousel. Bảng so sánh được mở ở trang AI riêng.");
-                    }
-                }
-            }
+            List<String> errors = validator.validateGenerated(message, Map.of("/products", result.resultCount()), false);
             if (errors.isEmpty()) {
                 model.record(reply, "SUCCEEDED", null);
                 return message;
             }
             model.record(reply, "FAILED", "UI_INVALID");
             log.info("A2UI validation failed (attempt {}): {}", attempt, errors);
-            prompt = user + "\n\nKết quả trước của bạn chưa hợp lệ:\n- "
+            prompt = user + "\n\nFix all validation errors:\n- "
                     + String.join("\n- ", errors.subList(0, Math.min(errors.size(), 10)))
-                    + "\nHãy sửa và trả lại đúng một JSON updateComponents.";
+                    + "\nReturn one complete updateComponents object.";
         }
         return layouts.defaultChatLayout(result, surfaceId);
     }
@@ -231,20 +225,18 @@ class ChatUiService {
                 .append(library.systemPrompt()).append("\n\n")
                 .append(library.uiPrompt()).append("\n\n<catalog>\n")
                 .append(model.json(CatalogGuide.forMode(library, mapper, "chat"))).append("\n</catalog>\n")
-                .append("Chat hẹp dùng ProductList hoặc ProductCarousel. Không dùng ProductTable. "
-                        + "Giữ số kết quả đã tìm, không tự cắt xuống hai sản phẩm nếu khách không yêu cầu. "
-                        + "Khi /query/sort là most_reviewed hoặc price_asc, dữ liệu đã xếp thứ tự đúng, không hỏi lại tên món.");
+                .append("Follow the current catalog and locale even if an example uses a different language or layout.");
         List<JsonNode> examples = library.pickUiExamples(intent.intents(), resultCount, hasPreference, UI_EXAMPLES);
         if (!examples.isEmpty()) {
-            system.append("\n# Ví dụ tham khảo (tên sản phẩm là giả lập)\n");
+            system.append("\n# Structural examples with placeholder names\n");
         }
         int index = 1;
         for (JsonNode example : examples) {
-            system.append("\n## Ví dụ ").append(index++).append("\n<latest_message>")
+            system.append("\n## Example ").append(index++).append("\n<latest_message>")
                     .append(example.path("input").asString()).append("</latest_message>\n<intent>")
                     .append(model.json(example.path("intent"))).append("</intent>\n<data_model_summary>")
                     .append(model.json(example.path("data_model_summary"))).append("</data_model_summary>\n<ui_preference>")
-                    .append(model.json(example.path("ui_preference"))).append("</ui_preference>\nKết quả:\n")
+                    .append(model.json(example.path("ui_preference"))).append("</ui_preference>\nOutput:\n")
                     .append(model.json(example.path("output"))).append("\n");
         }
         return system.toString();

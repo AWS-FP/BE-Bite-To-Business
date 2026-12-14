@@ -246,7 +246,7 @@ class AiPageService {
             if (message != null && message.path("updateComponents").isObject()) {
                 ((ObjectNode) message.path("updateComponents")).put("surfaceId", surfaceId);
             }
-            List<String> errors = validator.validate(message, data.lists(), true);
+            List<String> errors = validator.validateGenerated(message, data.lists(), true);
             errors.addAll(layouts.pageRelevanceErrors(message, data));
             if (errors.isEmpty()) {
                 model.record(reply, "SUCCEEDED", null);
@@ -259,9 +259,9 @@ class AiPageService {
             log.info("A2UI page validation failed (attempt {}): {}", attempt, errors);
             seen.addAll(errors);
             List<String> all = new ArrayList<>(seen);
-            prompt = user + "\n\nKết quả trước của bạn chưa hợp lệ. Trang mới phải thỏa TẤT CẢ các điều kiện sau cùng lúc:\n- "
+            prompt = user + "\n\nFix ALL validation errors together:\n- "
                     + String.join("\n- ", all.subList(0, Math.min(all.size(), 12)))
-                    + "\nHãy sửa và trả lại đúng một JSON updateComponents.";
+                    + "\nReturn one complete updateComponents object.";
         }
         return layouts.defaultPageLayout(data, latest, surfaceId);
     }

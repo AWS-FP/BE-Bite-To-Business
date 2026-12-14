@@ -73,15 +73,15 @@ final class A2uiLayouts {
             if ("NutritionTable".equals(component.path("component").asString())) nutritionShown = true;
             if ("ProductFacts".equals(component.path("component").asString())) {
                 for (JsonNode topic : component.path("sections")) {
-                    if (!topics.contains(topic.asString())) errors.add("ProductFacts chỉ được dùng các mục liên quan: " + topics);
+                    if (!topics.contains(topic.asString())) errors.add("ProductFacts may only use these sections: " + topics);
                     if ("nutrition".equals(topic.asString())) nutritionShown = true;
                 }
             }
         }
         if (topics.contains("nutrition") && data.lists().getOrDefault("/products", 0) > 0 && !nutritionShown) {
-            errors.add("Yêu cầu dinh dưỡng cần NutritionTable hoặc ProductFacts sections=[nutrition]; thể hiện rõ khi thiếu dữ liệu.");
+            errors.add("Nutrition requires NutritionTable or ProductFacts with the nutrition section. Show missing evidence explicitly.");
         }
-        if (Boolean.TRUE.equals(data.summary().get("comparison")) && !tableShown) errors.add("Yêu cầu dạng bảng phải có ProductTable.");
+        if (Boolean.TRUE.equals(data.summary().get("comparison")) && !tableShown) errors.add("Include ProductTable for a table request.");
         return errors;
     }
 
