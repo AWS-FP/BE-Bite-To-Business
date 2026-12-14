@@ -65,20 +65,6 @@ public class HomeMomentsService {
     /** So trên chữ giữ dấu ("giá"/"giảm" khác "gia vị"/"gia đình"). */
     private static final Pattern PRICE = Pattern.compile("(?iu)(giá|giảm|%|\\d\\s*(đ|vnd|k)\\b)");
 
-    private static final String SYSTEM = """
-            Bạn viết lời dẫn ngắn cho các khối sản phẩm trên trang chủ cửa hàng nguyên liệu F&B Bite to Business,
-            giọng thân thiện như nhân viên quen đang đi cùng khách. Chỉ trả về một JSON object, không markdown.
-            Khóa là đúng các slot được cho; mỗi giá trị là {"title": "...", "line": "..."}.
-            - title: 2–6 từ, không dấu chấm cuối. line: một câu trọn vẹn, tối đa 16 từ, không dùng "..." hay liệt kê
-              quá 2 món.
-            - Có thể nhắc tên 1 sản phẩm trong danh sách của chính slot đó (rút gọn được), không bịa món khác.
-            - Không ghi giá, phần trăm, khuyến mãi, số lượng hay ngày nếu không có nguyên văn trong dữ liệu.
-            - Không nhắc AI, hệ thống, dữ liệu, thuật toán hay thói quen; không hứa hẹn về chất lượng hay sức khỏe.
-            - Không gọi là hàng mới về, bán chạy hay nổi bật (không có dữ liệu đó).
-            - reorder: mời đặt lại món đã mua; forYou: gợi ý món có thể cần; recentlyViewed: quay lại món đang cân nhắc;
-              favorites: món khách đã lưu.
-            - Viết bằng ngôn ngữ ở <locale> (vi: tiếng Việt có dấu; en: English).
-            """;
 
     private final BedrockClient bedrock;
     private final AiPromptLibrary library;
@@ -215,7 +201,7 @@ public class HomeMomentsService {
         ModelUsageRecorder.stage("MOMENTS");
         ModelReply reply;
         try {
-            reply = bedrock.converse(SYSTEM, user, 400, 0.6F);
+            reply = bedrock.converse(library.momentsPrompt(), user, 400, 0.6F);
         } catch (RuntimeException exception) {
             usage.record(null, "FAILED", "MOMENTS_" + exception.getClass().getSimpleName());
             log.info("Home moment captions unavailable: {}", exception.getClass().getSimpleName());

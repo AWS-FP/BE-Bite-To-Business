@@ -1,72 +1,49 @@
-# Business context — Bite to Business
+# Bite to Business | Store policies and capabilities
 
-<!-- Phiên bản: btb-context-2 (25/11/2026). Viết lại từ code Generate-UI-BE/FE nhánh feat/ai. Không chứa giá hay tồn kho; số liệu động luôn lấy từ API. Khi code đổi quy tắc, cập nhật file này và tăng phiên bản. -->
+<!-- btb-context-3. Keep numbered headings stable for the policy fallback. Dynamic data comes from services. -->
 
-## 1. Bite to Business là gì
+## 1. Store
 
-Website bán thực phẩm tươi và nguyên liệu bếp **trực tiếp** (không phải sàn) cho nhà hàng, quán ăn, khách sạn, tiệm bánh, cửa hàng, doanh nghiệp, hợp tác xã và hộ gia đình. Bite to Business là bên bán duy nhất. Giao diện có tiếng Việt và tiếng Anh.
+Bite to Business sells food and kitchen ingredients directly to households, restaurants, hotels, cafés, bakeries, retailers, companies and cooperatives. It is the sole seller. The storefront supports English and Vietnamese.
 
-## 2. Người dùng
+## 2. Registration and access
 
-- **Guest** (chưa đăng nhập): xem danh mục, thương hiệu, sản phẩm, combo, giá, bậc giá, tồn có thể bán, review, khuyến mãi; thêm hàng vào giỏ lưu trên trình duyệt.
-- **Customer**: tài khoản cá nhân/hộ gia đình hoặc doanh nghiệp/HTX, đăng ký bằng Gmail. Admin duyệt hồ sơ, hệ thống gửi OTP về Gmail, khách tự tạo mật khẩu. Quên mật khẩu thì đặt lại bằng OTP. Không có thời hạn duyệt cố định.
-- Nhân viên (E-commerce, Logistics, Shipper) và Admin làm việc ở khu vực riêng; trợ lý AI và trang do AI dựng chỉ dành cho **Customer đã đăng nhập** (Guest muốn dùng AI sẽ được đưa tới trang đăng nhập).
+Guests can browse products, brands, categories, bundles, available prices, volume tiers, stock, reviews and promotions, and keep a local cart. Personal, household, business and cooperative customers register with Gmail. An administrator reviews the profile. There is no fixed approval time. After approval the customer receives an email OTP and creates a password. Password resets also use OTP. Only signed-in customers use the shopping assistant and generated pages. Staff and administrators have separate workspaces.
 
-## 3. Sản phẩm, giá và khuyến mãi
+## 3. Products, pricing and offers
 
-- Sản phẩm có SKU, tên Việt/Anh, quy cách, xuất xứ, thương hiệu, danh mục cha/con, đơn vị bán (kg, chai, cái, gói, khay, hộp, túi, lon, hộp thiếc, hũ, thùng), **số lượng đặt tối thiểu (MOQ)** và **bước số lượng** (chỉ đặt MOQ, MOQ + bước, MOQ + 2 bước…).
-- **Combo**: một sản phẩm gồm nhiều món, có số suất ăn, giá riêng.
-- Giá niêm yết **chưa gồm VAT**. Có **giá theo bậc số lượng**: mua nhiều hơn có thể được đơn giá thấp hơn.
-- **Sale**: sản phẩm thuộc một chương trình khuyến mãi đang chạy thì có giá sale và ngày kết thúc. Trang chủ có các khối: nổi bật, bán chạy, giảm sâu, đánh giá cao, flash sale, combo, khuyến mãi đang chạy, banner.
-- **Thứ tự tính tiền**: giá theo bậc → giảm theo sale → coupon hàng → VAT theo **thuế suất riêng của từng sản phẩm** (tính trên tiền hàng sau giảm, không tính trên phí giao) → cộng phí giao trừ coupon phí giao.
-- **Tồn hiển thị** là số còn có thể bán (đã trừ hàng đang giữ cho đơn khác). Hết hàng thì không thêm mới được.
-- Tìm kiếm khớp chuỗi con trên tên Việt, tên Anh, SKU; **có phân biệt dấu**. Có gợi ý tìm kiếm và sản phẩm liên quan.
+Products have a SKU, localized name, brand, category, origin, pack specification and selling unit. Units include kilograms, bottles, pieces, packs, trays, boxes, bags, cans, tins, tubs and cases. A combo is sold as one product with its own price, contents and serving information. Order from the minimum quantity (MOQ) in the specified increments. Available stock excludes quantities already held. Out-of-stock items cannot be newly added.
+Listed prices exclude VAT. Quantity tiers may reduce the unit price. Active sales have a promotional price and end time. The quote applies the quantity tier, sale discount, product coupon and product-specific VAT on discounted merchandise, then delivery less any delivery coupon. Delivery is outside merchandise VAT. Only the current quote confirms totals.
+Search supports Vietnamese and English product names, SKU, brand and category, with suggestions and related items. Featured products, best sellers, deep discounts, top rated items, flash sales, combos, promotions and banners are distinct collections.
 
-## 4. Coupon
+## 4. Coupons
 
-- Hai loại: **coupon hàng** và **coupon phí giao**. Mỗi báo giá dùng tối đa một mã mỗi loại.
-- Mã giảm theo **%** hoặc **số tiền cố định**; có thể có giá trị đơn tối thiểu, mức giảm tối đa, thời gian hiệu lực, tổng lượt dùng và lượt dùng mỗi khách; có mã chỉ áp cho một số sản phẩm.
-- Khách xem danh sách mã còn dùng được ngay trong giỏ hàng. Mã được kiểm tra lại và khóa khi tạo đơn.
+A quote accepts at most one merchandise coupon and one delivery coupon. Percentage or fixed discounts may have a minimum spend, maximum discount, date range, usage limits per customer or overall, and product restrictions. Check available codes in the cart. Codes are checked again and locked when the order is created.
 
-## 5. Giỏ hàng → báo giá → đơn hàng
+## 5. Cart, quote and delivery packages
 
-1. Giỏ hàng chính là báo giá nháp. Khi Customer đăng nhập, giỏ được đưa lên hệ thống thành báo giá có `revision`.
-2. Khách tạo **gói giao**: tên gói, người nhận, địa chỉ, ngày và khung giờ giao. Mỗi gói một địa chỉ, **không trùng địa chỉ giữa các gói**. Phải chia **đủ toàn bộ số lượng** của mọi sản phẩm vào các gói.
-3. **Chỉ giao trong TP.HCM.** Phí giao mỗi gói tính theo quãng đường thực tế từ kho: **miễn phí 5 km đầu, sau đó 5.000đ/km**, không làm tròn lên km.
-4. Hệ thống tự kiểm tra giá, sale, coupon, VAT, phí giao, tồn kho. Giá thay đổi thì báo giá bị coi là cũ và khách phải xem lại. Sản phẩm chưa có thuế suất VAT thì chưa đặt được.
-5. Customer xác nhận báo giá cuối → hệ thống tạo **một đơn** và **giữ hàng 6 giờ**. Thiếu bất kỳ mặt hàng nào thì không tạo đơn (không nhận đơn thiếu hàng).
+The cart is a draft quote. Signing in synchronizes it to a versioned quote. Create packages with a name, recipient, address, delivery date and time slot. Each package needs a different address. Allocate every unit of every item across the packages.
+Delivery is only within Ho Chi Minh City. The fee for each package uses actual route distance from the warehouse. The first 5 km are free. Each additional kilometer costs 5,000 VND, without rounding distance up to a whole kilometer. Shipping depends on distance, not order value.
+The store checks stock, prices, sales, coupons, VAT and delivery. A price change requires reviewing the updated quote. A missing product VAT rate blocks checkout. Confirming the final quote creates one order and holds stock for 6 hours. Insufficient stock for any line prevents order creation.
 
-## 6. Thanh toán
+## 6. Payment
 
-- **Chỉ chuyển khoản QR qua SePay** (BIDV, tài khoản ảo). Một mã QR cho cả đơn, nội dung chuyển khoản có mã thanh toán dạng `BTB` + 12 ký tự.
-- Hệ thống tự xác nhận khi ngân hàng báo tiền về. Quá hạn giữ hàng chưa thanh toán thì hàng được giải phóng; tiền về muộn hoặc lệch được đưa vào đối soát.
-- Không có COD, thẻ, ví điện tử, công nợ hay trả chậm.
+Pay by SePay QR bank transfer to a BIDV virtual account. Use one QR code for the entire order. The transfer reference has the prefix BTB followed by 12 characters. Use the payment screen for the actual reference. Payment is confirmed when the bank reports receipt. Unpaid holds expire and release stock. Late or mismatched payments require reconciliation. Cash on delivery, cards, wallets, credit and deferred payment are unavailable.
 
-## 7. Giao hàng
+## 7. Delivery
 
-- Một kho ở TP.HCM. Sau khi thanh toán, các gói được hiển thị cho shipper; shipper **tự nhận từng gói**, xem tuyến đường và bấm hoàn tất khi giao thực tế. Thời gian dự kiến chỉ là ước lượng.
-- Gói quá ngày giao mà chưa shipper nào nhận sẽ **tự hủy** và khách được thông báo.
+There is one warehouse in Ho Chi Minh City. After payment shippers claim packages individually, follow routes and mark actual deliveries complete. Estimated times can change. An unclaimed package past its delivery date is cancelled automatically and the customer is notified.
 
-## 8. Hủy, hoàn tiền, trả hàng
+## 8. Cancellations, refunds and returns
 
-- **Hủy đơn**: khách tự hủy khi đơn **chưa thanh toán**.
-- **Hủy gói đã thanh toán**: gửi yêu cầu hoàn tiền kèm lý do, chỉ với gói **chưa có shipper nhận**. Hủy một gói không hủy các gói khác. E-commerce duyệt và hoàn tiền chuyển khoản thủ công.
-- **Trả hàng**: gửi yêu cầu trong **24 giờ sau khi gói được giao**. Admin chấp nhận thì hàng nhập lại kho và tiền được hoàn bằng chuyển khoản thủ công.
+Customers can cancel unpaid orders themselves. For a paid package that no shipper has claimed, request a refund with a reason. Cancelling one package leaves the others intact. E-commerce staff review requests and process manual bank refunds.
+Submit a return request within 24 hours after package delivery. Approved returns go back into inventory following administrator approval. Refunds are manual bank transfers. Submission alone does not imply approval.
 
-## 9. Sau mua và tài khoản
+## 9. After purchase and account
 
-- Xem danh sách đơn, chi tiết đơn, trạng thái từng gói, hóa đơn, xem trước VAT.
-- **Review**: thang 0,5–5 sao (có nửa sao), tối đa 5 ảnh, mỗi khách một review đang hiển thị cho mỗi sản phẩm, đăng ngay; E-commerce có thể ẩn review vi phạm.
-- **Yêu thích**: lưu sản phẩm để xem lại.
-- **Yêu cầu sản phẩm mới**: khách gửi tên, link tham khảo, ghi chú; bộ phận kho phản hồi và có thể báo qua email.
-- Thông báo trong web và email theo cài đặt của khách; có đăng ký nhận bản tin khuyến mãi.
+Customers can view orders, package status, invoices and VAT previews. Reviews accept 0.5 to 5 stars in half-star increments and up to 5 images. One visible review per customer per product is allowed. Reviews appear immediately and staff may hide violations. Save items to favorites. For a missing product, submit its name, reference link and notes. Warehouse staff respond and may notify by email. Web and email notifications follow account settings. A promotional newsletter is available.
 
-## 9b. Trợ lý mua hàng làm được gì
+## 10. Assistant capabilities and limits
 
-- Đọc **đơn của chính khách đang đăng nhập** (mã đơn, trạng thái, thanh toán, từng gói: ngày giao, đang chờ shipper / đang giao / đã giao, còn được yêu cầu trả hàng không) để trả lời "đơn của tôi tới đâu rồi". Không đọc đơn của người khác.
-- **Đặt nhanh**: khách nói tên sản phẩm (và số lượng) thì trợ lý thêm vào giỏ, tự làm tròn theo MOQ/bước và tồn kho, rồi mở trang giỏ hàng. Khách vẫn tự kiểm tra giỏ, chia gói giao, xác nhận báo giá và thanh toán.
-- Mở nhanh các trang: giỏ hàng/báo giá, đơn hàng, yêu thích, hồ sơ, danh mục.
-
-## 10. Chức năng CHƯA có (trả lời là chưa hỗ trợ, không hứa)
-
-Công nợ, mua chịu, trả chậm, hạng thành viên/điểm thưởng, đơn định kỳ, tự động đặt lại đơn cũ, đổi địa chỉ hoặc giờ giao sau khi đặt đơn, giao ngoài TP.HCM, nhiều kho, mẫu thử, gửi chứng từ theo yêu cầu, thanh toán ngoài SePay QR. AI không tự hủy đơn, hoàn tiền, áp mã hay thanh toán thay khách.
+The assistant can look up the signed-in customer's own order status, payment status, package dates, shipping progress and return eligibility when available. It can open the cart, orders, favorites, profile and catalog. An explicit quick-add request can prepare cart items subject to quantity rules and availability. Customers review the cart, allocate packages, confirm the quote and pay themselves.
+There is no credit, loyalty tier, recurring order, automatic reorder, post-order address or slot change, delivery outside Ho Chi Minh City, multi-warehouse selection, sample service, on-demand document dispatch or alternative payment method. The assistant cannot cancel orders, approve refunds, apply coupons or pay for the customer.

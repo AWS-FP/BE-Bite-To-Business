@@ -352,6 +352,7 @@ public class GenerativeUiService {
             default -> 0;
         };
         if (section == 0) return ShoppingResponsePolicy.unknown(locale);
+        if ("vi".equals(locale)) return vietnamesePolicy(section);
         for (String part : library.businessContext().split("(?m)^## ")) {
             if (part.startsWith(section + ". ")) {
                 int newline = part.indexOf('\n');
@@ -360,5 +361,21 @@ public class GenerativeUiService {
             }
         }
         return ShoppingResponsePolicy.unknown(locale);
+    }
+
+    // Customer-facing fallback only. Never pass localized copy to the model.
+    private static String vietnamesePolicy(int section) {
+        return switch (section) {
+            case 1 -> "Bite to Business bán trực tiếp thực phẩm và nguyên liệu cho hộ gia đình và doanh nghiệp.";
+            case 2 -> "Đăng ký bằng Gmail. Sau khi hồ sơ được duyệt, bạn nhận OTP qua email để tạo mật khẩu.";
+            case 3 -> "Giá hiển thị chưa gồm VAT. Bạn xem giá theo số lượng và khuyến mãi tại trang sản phẩm, rồi kiểm tra báo giá trong giỏ.";
+            case 4 -> "Mỗi báo giá dùng tối đa một mã giảm tiền hàng và một mã giảm phí giao. Bạn xem mã khả dụng trong giỏ.";
+            case 5 -> "Bên mình giao trong TP.HCM. Mỗi gói có địa chỉ riêng, miễn phí 5 km đầu, sau đó 5.000đ/km. Bạn chia đủ số lượng vào các gói rồi kiểm tra báo giá trong giỏ.";
+            case 6 -> "Bạn thanh toán chuyển khoản qua mã QR SePay trong đơn hàng. Nếu đã chuyển mà chưa thấy xác nhận, hãy kiểm tra trạng thái đơn trước khi chuyển thêm.";
+            case 7 -> "Bạn xem trạng thái từng gói tại mục Đơn hàng. Thời gian giao dự kiến có thể thay đổi.";
+            case 8 -> "Bạn có thể hủy đơn chưa thanh toán. Với gói đã thanh toán và chưa có người nhận giao, bạn có thể yêu cầu hoàn tiền. Yêu cầu trả hàng cần gửi trong 24 giờ sau khi nhận gói.";
+            case 9 -> "Bạn có thể đánh giá sản phẩm hoặc gửi yêu cầu thêm sản phẩm kèm tên, liên kết tham khảo và ghi chú.";
+            default -> ShoppingResponsePolicy.unknown("vi");
+        };
     }
 }

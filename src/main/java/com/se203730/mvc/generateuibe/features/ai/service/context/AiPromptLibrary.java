@@ -22,6 +22,8 @@ import tools.jackson.databind.ObjectMapper;
 public class AiPromptLibrary {
     private static final String BASE = "ai/";
 
+    private final String answerPrompt = stripComments(read(BASE + "prompts/answer.md"));
+    private final String momentsPrompt = stripComments(read(BASE + "prompts/moments.md"));
     private final String systemPrompt;
     private final String businessContext;
     private final String intentPrompt;
@@ -59,6 +61,10 @@ public class AiPromptLibrary {
         }
         this.uiExamples = List.copyOf(examples);
     }
+
+    public String answerPrompt() { return answerPrompt; }
+
+    public String momentsPrompt() { return momentsPrompt; }
 
     public String systemPrompt() {
         return systemPrompt;
