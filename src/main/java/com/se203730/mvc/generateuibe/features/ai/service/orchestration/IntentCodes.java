@@ -12,7 +12,7 @@ final class IntentCodes {
     }
 
     /** Ý định cần dựng khối sản phẩm (danh sách, bảng, thẻ…). */
-    static final Set<String> UI_INTENTS = Set.of("SEARCH_PRODUCT", "FILTER_PRODUCTS", "ASK_PRODUCT_INFO",
+    static final Set<String> UI_INTENTS = Set.of("SHOW_BEST_SELLERS", "SEARCH_PRODUCT", "FILTER_PRODUCTS", "ASK_PRODUCT_INFO",
             "CHECK_TIER_PRICE", "CHECK_STOCK_AVAILABILITY", "CHECK_MOQ_AND_SPEC", "COMPARE_PRODUCTS",
             "CHANGE_UI_PREFERENCE", "ADD_TO_CART", "RECOMMEND_SUBSTITUTE", "RECOMMEND_BUNDLE");
 

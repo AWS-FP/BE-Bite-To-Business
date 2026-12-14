@@ -48,14 +48,9 @@ class IntentClassifier {
      * @param context bối cảnh mua sắm của khách đăng nhập (xem {@link #shoppingContext}); rỗng với khách vãng lai
      */
     Intent classify(String history, String latest, AgentState state, Map<String, Object> context) {
-        String system = library.systemPrompt() + "\n\n" + library.intentPrompt() + """
-
-                Phân loại latest_message trước. Chỉ dùng conversation và last_query để hiểu câu nối tiếp
-                như 'loại nào rẻ hơn'. Không lặp ý định cũ, không lấy tên món từ lịch sử khi khách đổi chủ đề.
-                Nếu câu mới không liên quan mua thực phẩm, trả {"scope":"OUT_OF_SCOPE","intents":[]}.
-                Không dùng các từ chung như 'cách', 'làm sao', 'how' làm tên sản phẩm.
-                """;
+        String system = library.systemPrompt() + "\n\n" + library.intentPrompt();
         Map<String, Object> input = new LinkedHashMap<>();
+        input.put("locale", state != null && "en".equals(state.locale()) ? "en" : "vi");
         input.put("latest_message", latest);
         input.put("conversation", history);
         if (state != null && state.lastQuery() != null) input.put("last_query", state.lastQuery());
@@ -65,7 +60,7 @@ class IntentClassifier {
         JsonNode json = model.parseJson(reply.text());
         if (json == null || !json.path("intents").isArray() || !json.path("scope").isString()) {
             model.record(reply, "FAILED", "INTENT_PARSE");
-            reply = model.call(system, model.json(input) + "\n\nChỉ trả đúng một JSON hợp lệ, ngắn gọn, tối đa 6 requests.",
+            reply = model.call(system, model.json(input) + "\n\nReturn one valid, concise JSON object with scope and at most six requests.",
                     1800, 0F, "INTENT");
             json = model.parseJson(reply.text());
         }

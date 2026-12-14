@@ -193,6 +193,18 @@ public class GenerativeUiService {
         // Ở trang chi tiết sản phẩm, "món này" là sản phẩm đang xem.
         Map<String, Object> current = pageMode ? null : currentProduct.currentProduct(state, locale);
         Intent intent = currentProduct.asSimilarRequest(currentProduct.withCurrentProduct(classified, latest, current), latest);
+        if (intent.intents().equals(List.of("SHOW_BEST_SELLERS"))) {
+            showBestSellers(locale, false, sink);
+            return;
+        }
+        if (intent.needsClarification()) {
+            String question = intent.question();
+            if (question == null || question.isBlank() || question.length() > 200 || ShoppingResponsePolicy.containsCode(question)) {
+                question = "en".equals(locale) ? "Which product or quantity do you mean?" : "Bạn đang hỏi sản phẩm hoặc số lượng nào?";
+            }
+            sendText(sink, question);
+            return;
+        }
         Route route = AgentRules.route(intent);
 
         // ---- Bước 2: xử lý theo ý định ----
