@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Bite to Business v0.9 server envelope profile",
+  "description": "Each envelope has one operation. Validate component properties with the registered catalog and resolved bindings with A2uiValidator.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": "v0.9"
+        },
+        "createSurface": {
+          "type": "object",
+          "properties": {
+            "surfaceId": {
+              "type": "string",
+              "pattern": "^(chat|page)-[a-z0-9-]{1,40}$"
+            },
+            "catalogId": {
+              "const": "https://bite2business.cloud/a2ui/catalogs/bite-to-business/v1.json"
+            }
+          },
+          "required": [
+            "surfaceId",
+            "catalogId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "createSurface"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": "v0.9"
+        },
+        "updateComponents": {
+          "type": "object",
+          "properties": {
+            "surfaceId": {
+              "type": "string",
+              "pattern": "^(chat|page)-[a-z0-9-]{1,40}$"
+            },
+            "components": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 45,
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "component"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+                  },
+                  "component": {
+                    "type": "string",
+                    "minLength": 1,
+                    "enum": [
+                      "LayoutGrid",
+                      "ProductList",
+                      "ProductSpotlight",
+                      "Text",
+                      "Row",
+                      "Column",
+                      "Card",
+                      "Divider",
+                      "Button",
+                      "TextField",
+                      "ChoicePicker",
+                      "CheckBox",
+                      "PageHeader",
+                      "Section",
+                      "ProductGrid",
+                      "ProductTable",
+                      "ProductCarousel",
+                      "ProductCard",
+                      "PriceTiers",
+                      "ProductFacts",
+                      "InventoryBadge",
+                      "BannerCarousel",
+                      "CategoryGrid",
+                      "ComboList",
+                      "ReorderList",
+                      "CartSummary",
+                      "PromotionList",
+                      "Notice",
+                      "ClarifyQuestion",
+                      "SuggestedPrompts",
+                      "NutritionTable",
+                      "ProductStats",
+                      "ProductPriceChart",
+                      "ProductCompareCards",
+                      "ProductShowcase",
+                      "BentoGrid",
+                      "ProductMarquee",
+                      "OrderStatusList",
+                      "PurchasePlanner",
+                      "StockCoverage"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "surfaceId",
+            "components"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "updateComponents"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": "v0.9"
+        },
+        "updateDataModel": {
+          "type": "object",
+          "properties": {
+            "surfaceId": {
+              "type": "string",
+              "pattern": "^(chat|page)-[a-z0-9-]{1,40}$"
+            },
+            "path": {
+              "type": "string",
+              "pattern": "^(?:/|(?:/[A-Za-z0-9_-]+)+)$"
+            },
+            "value": {}
+          },
+          "required": [
+            "surfaceId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "updateDataModel"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": "v0.9"
+        },
+        "deleteSurface": {
+          "type": "object",
+          "properties": {
+            "surfaceId": {
+              "type": "string",
+              "pattern": "^(chat|page)-[a-z0-9-]{1,40}$"
+            }
+          },
+          "required": [
+            "surfaceId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "deleteSurface"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

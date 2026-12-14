@@ -22,7 +22,7 @@ final class CatalogGuide {
     static ObjectNode forMode(AiPromptLibrary library, ObjectMapper mapper, String mode) {
         JsonNode contract = library.contract();
         ObjectNode catalog = mapper.createObjectNode();
-        catalog.set("components", components(library, mapper));
+        catalog.set("components", components(library, mapper, mode));
         catalog.set("functions", functions(library, mapper));
         catalog.set("actions", contract.path("actions"));
         if ("page".equals(mode)) {
@@ -36,9 +36,10 @@ final class CatalogGuide {
     }
 
     /** Từng component: mô tả, thuộc tính và thuộc tính bắt buộc. */
-    private static ObjectNode components(AiPromptLibrary library, ObjectMapper mapper) {
+    private static ObjectNode components(AiPromptLibrary library, ObjectMapper mapper, String mode) {
         ObjectNode guide = mapper.createObjectNode();
         for (Map.Entry<String, JsonNode> entry : library.catalogSchema().path("components").properties()) {
+            if (!library.allowsComponent(mode, entry.getKey())) continue;
             ObjectNode component = guide.putObject(entry.getKey());
             component.set("description", library.contract().path("components").path(entry.getKey()));
             ObjectNode props = component.putObject("properties");

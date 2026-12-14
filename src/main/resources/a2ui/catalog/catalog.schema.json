@@ -1,20 +1,79 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "A2UI Catalog",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Bite to Business A2UI component registry",
   "type": "object",
   "properties": {
-    "version": { "type": "string" },
+    "$schema": {
+      "const": "https://json-schema.org/draft/2020-12/schema"
+    },
+    "$id": {
+      "const": "https://bite2business.cloud/a2ui/catalogs/bite-to-business/v1.json"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "catalogId": {
+      "const": "https://bite2business.cloud/a2ui/catalogs/bite-to-business/v1.json"
+    },
     "components": {
-      "type": "array",
-      "items": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
         "type": "object",
-        "required": ["type"],
+        "required": [
+          "type",
+          "allOf",
+          "unevaluatedProperties"
+        ],
         "properties": {
-          "type": { "type": "string" },
-          "props": { "type": "object" }
+          "type": {
+            "const": "object"
+          },
+          "allOf": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "type": "object"
+            }
+          },
+          "unevaluatedProperties": {
+            "const": false
+          }
         }
       }
+    },
+    "functions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "properties",
+          "required"
+        ]
+      }
+    },
+    "$defs": {
+      "type": "object",
+      "required": [
+        "BtbAction",
+        "CatalogComponentCommon"
+      ]
     }
   },
-  "required": ["version", "components"]
+  "required": [
+    "$schema",
+    "$id",
+    "title",
+    "description",
+    "catalogId",
+    "components",
+    "functions",
+    "$defs"
+  ],
+  "additionalProperties": false
 }

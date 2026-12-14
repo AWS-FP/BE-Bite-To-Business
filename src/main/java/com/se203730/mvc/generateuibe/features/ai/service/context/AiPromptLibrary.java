@@ -45,6 +45,15 @@ public class AiPromptLibrary {
         this.localizePrompt = stripComments(read(BASE + "prompts/localize.md"));
         this.contract = mapper.readTree(read(BASE + "catalog.json"));
         this.catalogSchema = mapper.readTree(read("a2ui/catalog/bite-to-business.catalog.json"));
+        Set<String> names = new HashSet<>(catalogSchema.path("components").propertyNames());
+        Set<String> refs = new HashSet<>();
+        for (JsonNode ref : catalogSchema.path("$defs").path("anyComponent").path("oneOf")) {
+            refs.add(ref.path("$ref").asString("").replace("#/components/", ""));
+        }
+        if (!contract.path("catalogId").equals(catalogSchema.path("catalogId"))
+                || !names.equals(refs) || !names.equals(new HashSet<>(contract.path("components").propertyNames()))) {
+            throw new IllegalStateException("AI catalog, component schema and anyComponent union disagree");
+        }
         List<JsonNode> examples = new ArrayList<>();
         for (String file : List.of("examples/ui-single-turn.jsonl", "examples/ui-multi-turn.jsonl")) {
             for (String line : read(BASE + file).split("\\R")) {
@@ -107,12 +116,31 @@ public class AiPromptLibrary {
     public List<JsonNode> pickUiExamples(List<String> intents, int resultCount, boolean hasPreference, int limit) {
         Set<String> wanted = new HashSet<>(intents);
         return uiExamples.stream()
+                .filter(this::isChatExample)
                 .sorted(Comparator.comparingInt((JsonNode example) -> -score(example, wanted, resultCount, hasPreference))
                         .thenComparing(example -> example.path("id").asString(""))
                         .thenComparing(example -> example.path("conversation_id").asString(""))
                         .thenComparingInt(example -> example.path("turn").asInt()))
                 .limit(limit)
                 .toList();
+    }
+
+    public boolean allowsComponent(String mode, String name) {
+        if (!contract.path("components").has(name)) return false;
+        for (JsonNode excluded : contract.path("modes").path(mode).path("excludedComponents")) {
+            if (name.equals(excluded.asString())) return false;
+        }
+        return true;
+    }
+
+    private boolean isChatExample(JsonNode example) {
+        JsonNode nodes = example.path("output").path("updateComponents").path("components");
+        if (!nodes.isArray() || nodes.isEmpty()) return false;
+        for (JsonNode node : nodes) {
+            String name = node.path("component").asString("");
+            if (!allowsComponent("chat", name)) return false;
+        }
+        return true;
     }
 
     private static int score(JsonNode example, Set<String> wanted, int resultCount, boolean hasPreference) {
